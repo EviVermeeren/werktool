@@ -387,13 +387,20 @@ export default function LeesToolPage() {
     );
   };
 
+  const alineaLijst = oefening
+    ? oefening.tekst
+        .split(/\n+/)
+        .map((alinea) => alinea.trim())
+        .filter(Boolean)
+    : [];
+
   return (
     <main
       onCopy={blokkeerActie}
       onCut={blokkeerActie}
       onPaste={blokkeerActie}
       onContextMenu={blokkeerActie}
-      className="min-h-screen bg-slate-100 py-10 px-4 text-slate-800"
+      className="min-h-screen bg-slate-100 pt-8 pb-24 px-4 sm:px-6 text-slate-800"
     >
       {/* STAP 1: INLOGGEN MET LEERLINGACCOUNT */}
       {stap === "login" && (
@@ -551,92 +558,144 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* STAP 3: OEFENSCHERM */}
+      {/* STAP 3: OEFENSCHERM (TEKST LINKS IN ALINEA'S, VRAGEN RECHTS) */}
       {stap === "oefening" && oefening && leerling && (
         <div
-          className={`max-w-3xl mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-200 select-none transition duration-200 ${
+          className={`max-w-7xl mx-auto select-none transition duration-200 ${
             waarschuwingOpen ? "blur-md pointer-events-none" : ""
           }`}
         >
-          <div className="flex items-center justify-between mb-3">
-            <span
-              className={`text-xs font-bold px-3 py-1 rounded-full ${badgeKleur(oefening.categorie)}`}
-            >
-              {oefening.categorie}
-            </span>
-            <span className="text-xs text-slate-400">
-              {leerling.volledige_naam} ({leerling.klas})
-            </span>
+          {/* Titelbalk bovenaan */}
+          <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-slate-200 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <span
+                className={`inline-block text-xs font-bold px-3 py-1 rounded-full mb-2 ${badgeKleur(
+                  oefening.categorie,
+                )}`}
+              >
+                {oefening.categorie}
+              </span>
+              <h1 className="text-xl sm:text-2xl font-bold">
+                {oefening.titel}
+              </h1>
+            </div>
+            <div className="text-xs text-slate-500 sm:text-right shrink-0">
+              <p className="font-semibold text-slate-700">
+                {leerling.volledige_naam}
+              </p>
+              <p>
+                Klas {leerling.klas} • ± {berekenLeestijd(oefening.tekst)} min.
+                leestijd
+              </p>
+            </div>
           </div>
 
-          <h1 className="text-2xl font-bold mb-4">{oefening.titel}</h1>
+          {/* Twee kolommen naast elkaar op desktop */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            {/* LINKERKOLOM: LEESTEKST */}
+            <section className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-5">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-blue-700">
+                  Leestekst
+                </h2>
+                <span className="text-xs text-slate-400">
+                  {alineaLijst.length}{" "}
+                  {alineaLijst.length === 1 ? "alinea" : "alinea's"}
+                </span>
+              </div>
 
-          <div className="bg-slate-50 border-l-4 border-blue-600 p-5 rounded-r-lg mb-8 leading-relaxed text-lg">
-            {oefening.tekst}
-          </div>
+              <div className="bg-slate-50 border-l-4 border-blue-600 p-5 sm:p-6 rounded-r-xl space-y-4 leading-relaxed text-base sm:text-[17px] text-slate-800">
+                {alineaLijst.map((alinea, idx) => (
+                  <p key={idx}>{alinea}</p>
+                ))}
+              </div>
+            </section>
 
-          <div className="space-y-6 mb-8">
-            {vragen.map((v, idx) => (
-              <div key={v.id} className="pb-5 border-b border-slate-200">
-                <p className="font-semibold mb-3">
-                  Vraag {idx + 1}: {v.vraagtekst}
-                </p>
+            {/* RECHTERKOLOM: LEESVRAGEN */}
+            <section className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-5">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700">
+                  Vragen ({vragen.length})
+                </h2>
+                <span className="text-xs text-slate-400">
+                  Beantwoord alle vragen
+                </span>
+              </div>
 
-                {v.type === "open" ? (
-                  <div className="space-y-1.5">
-                    <input
-                      type="text"
-                      value={gekozenAntwoorden[v.id] || ""}
-                      onChange={(e) =>
-                        setGekozenAntwoorden((prev) => ({
-                          ...prev,
-                          [v.id]: e.target.value,
-                        }))
-                      }
-                      placeholder="Typ hier het exacte antwoord uit de tekst..."
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="w-full p-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 select-text"
-                    />
-                    <p className="text-xs text-slate-400">
-                      Typ het antwoord letterlijk over uit de tekst (plakken is
-                      uitgeschakeld).
+              <div className="space-y-6 mb-8">
+                {vragen.map((v, idx) => (
+                  <div
+                    key={v.id}
+                    className="pb-6 border-b border-slate-200 last:border-b-0 last:pb-0"
+                  >
+                    <p className="font-semibold mb-3 text-slate-900">
+                      Vraag {idx + 1}: {v.vraagtekst}
                     </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {v.opties.map((optie) => (
-                      <label
-                        key={optie}
-                        className="flex items-center gap-3 p-3 border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                      >
+
+                    {v.type === "open" ? (
+                      <div className="space-y-1.5">
                         <input
-                          type="radio"
-                          name={`vraag-${v.id}`}
-                          value={optie}
-                          checked={gekozenAntwoorden[v.id] === optie}
-                          onChange={() =>
+                          type="text"
+                          value={gekozenAntwoorden[v.id] || ""}
+                          onChange={(e) =>
                             setGekozenAntwoorden((prev) => ({
                               ...prev,
-                              [v.id]: optie,
+                              [v.id]: e.target.value,
                             }))
                           }
+                          placeholder="Typ hier het exacte antwoord uit de tekst..."
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="w-full p-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 select-text"
                         />
-                        <span>{optie}</span>
-                      </label>
-                    ))}
+                        <p className="text-xs text-slate-400">
+                          Typ het antwoord letterlijk over uit de tekst (plakken
+                          is uitgeschakeld).
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {v.opties.map((optie) => (
+                          <label
+                            key={optie}
+                            className={`flex items-start gap-3 p-3 border rounded-lg cursor-pointer transition ${
+                              gekozenAntwoorden[v.id] === optie
+                                ? "border-blue-500 bg-blue-50/50"
+                                : "border-slate-300 hover:bg-slate-50"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`vraag-${v.id}`}
+                              value={optie}
+                              checked={gekozenAntwoorden[v.id] === optie}
+                              onChange={() =>
+                                setGekozenAntwoorden((prev) => ({
+                                  ...prev,
+                                  [v.id]: optie,
+                                }))
+                              }
+                              className="mt-1"
+                            />
+                            <span className="text-sm sm:text-base">
+                              {optie}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
+                ))}
               </div>
-            ))}
-          </div>
 
-          <button
-            onClick={dienIn}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-3 rounded-lg transition cursor-pointer"
-          >
-            Antwoorden indienen
-          </button>
+              <button
+                onClick={dienIn}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-3.5 rounded-xl transition cursor-pointer"
+              >
+                Antwoorden indienen
+              </button>
+            </section>
+          </div>
         </div>
       )}
 
