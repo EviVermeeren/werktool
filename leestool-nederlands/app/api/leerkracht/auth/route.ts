@@ -47,21 +47,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const vakkenLijst =
+      Array.isArray(leerkracht.vakken) && leerkracht.vakken.length > 0
+        ? leerkracht.vakken
+        : leerkracht.vak
+          ? [leerkracht.vak]
+          : [];
+
     return NextResponse.json({
       token: maakLeerkrachtToken(leerkracht.id),
       leerkracht: {
         id: leerkracht.id,
         gebruikersnaam: leerkracht.gebruikersnaam,
         volledige_naam: leerkracht.volledige_naam,
-        vak: leerkracht.vak,
+        vakken: vakkenLijst,
       },
     });
   }
 
   // 2. NIEUW LEERKRACHTACCOUNT REGISTREREN (met algemene schoolcode)
   if (body.actie === "registreer") {
-    const { volledige_naam, gebruikersnaam, vak, wachtwoord, schoolcode } =
-      body;
+    const {
+      volledige_naam,
+      gebruikersnaam,
+      vak,
+      vakken,
+      wachtwoord,
+      schoolcode,
+    } = body;
 
     if (
       !process.env.LEERKRACHT_WACHTWOORD ||
@@ -73,19 +86,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const vakkenLijst: string[] = Array.isArray(vakken)
+      ? vakken.map((v: string) => v.trim()).filter(Boolean)
+      : typeof vak === "string"
+        ? vak
+            .split(",")
+            .map((v) => v.trim())
+            .filter(Boolean)
+        : [];
+
     if (
       !volledige_naam?.trim() ||
       !gebruikersnaam?.trim() ||
-      !vak?.trim() ||
+      vakkenLijst.length === 0 ||
       !wachtwoord?.trim()
     ) {
       return NextResponse.json(
-        { error: "Vul alle velden in." },
+        { error: "Vul alle velden in (minstens één vak)." },
         { status: 400 },
       );
     }
 
-    // Controleer of dit de allereerste leerkracht is (voor automatische migratie van bestaande data)
     const { count: aantalBestaande } = await supabase
       .from("leerkrachten")
       .select("id", { count: "exact", head: true });
@@ -96,7 +117,8 @@ export async function POST(req: NextRequest) {
         {
           volledige_naam: volledige_naam.trim(),
           gebruikersnaam: gebruikersnaam.trim().toLowerCase(),
-          vak: vak.trim(),
+          vak: vakkenLijst[0],
+          vakken: vakkenLijst,
           wachtwoord_hash: hashWachtwoord(wachtwoord.trim()),
         },
       ])
@@ -116,11 +138,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Koppel bestaande opdrachten zonder eigenaar en bestaande leerlingen aan de eerste leerkracht
     if ((aantalBestaande ?? 0) === 0) {
       await supabase
         .from("oefeningen")
-        .update({ leerkracht_id: nieuwAccount.id })
+        .update({ leerkracht_id: nieuwAccount.id, vak: vakkenLijst[0] })
         .is("leerkracht_id", null);
 
       const { data: alleLeerlingen } = await supabase
@@ -142,7 +163,7 @@ export async function POST(req: NextRequest) {
         id: nieuwAccount.id,
         gebruikersnaam: nieuwAccount.gebruikersnaam,
         volledige_naam: nieuwAccount.volledige_naam,
-        vak: nieuwAccount.vak,
+        vakken: vakkenLijst,
       },
     });
   }

@@ -14,6 +14,7 @@ interface Oefening {
   id: string;
   titel: string;
   tekst: string;
+  vak?: string;
   categorie: string;
   ai_toegestaan: boolean;
   aangemaakt_op?: string;
@@ -349,15 +350,12 @@ export default function LeesToolPage() {
       setAiLaden(false);
     }
   }
+  const haalOpdrachtVak = (o: Oefening) => o.vak || o.leerkrachten?.vak || "";
 
   const uniekeVakken = [
     "Alle vakken",
     ...Array.from(
-      new Set(
-        alleOefeningen
-          .map((o) => o.leerkrachten?.vak)
-          .filter((vak): vak is string => Boolean(vak)),
-      ),
+      new Set(alleOefeningen.map((o) => haalOpdrachtVak(o)).filter(Boolean)),
     ),
   ];
 
@@ -365,7 +363,7 @@ export default function LeesToolPage() {
 
   const gefilterdeOefeningen = alleOefeningen.filter((o) => {
     const matchVak =
-      gekozenVak === "Alle vakken" || o.leerkrachten?.vak === gekozenVak;
+      gekozenVak === "Alle vakken" || haalOpdrachtVak(o) === gekozenVak;
     const matchCat =
       gekozenCategorie === "Alles" ||
       o.categorie?.toLowerCase() === gekozenCategorie.toLowerCase();
@@ -541,9 +539,9 @@ export default function LeesToolPage() {
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {item.leerkrachten?.vak && (
+                          {haalOpdrachtVak(item) && (
                             <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800">
-                              {item.leerkrachten.vak}
+                              {haalOpdrachtVak(item)}
                             </span>
                           )}
                           <span
@@ -610,9 +608,9 @@ export default function LeesToolPage() {
           <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-slate-200 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-2">
-                {oefening.leerkrachten?.vak && (
+                {haalOpdrachtVak(oefening) && (
                   <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-100 text-indigo-800">
-                    {oefening.leerkrachten.vak}
+                    {haalOpdrachtVak(oefening)}
                   </span>
                 )}
                 <span
