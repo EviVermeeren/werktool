@@ -1,7 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
+
+interface LeerkrachtProfiel {
+  id: string;
+  gebruikersnaam: string;
+  volledige_naam: string;
+  vak: string;
+}
 
 interface NieuweVraag {
   type: "meerkeuze" | "open";
@@ -78,9 +85,20 @@ function maakGebruikersnaamSuggestie(naam: string): string {
 }
 
 export default function LeerkrachtPage() {
-  // Authenticatie
-  const [wachtwoord, setWachtwoord] = useState("");
-  const [ingelogd, setIngelogd] = useState(false);
+  // Authenticatie & registratie
+  const [authModus, setAuthModus] = useState<"login" | "registreer">("login");
+  const [token, setToken] = useState("");
+  const [profiel, setProfiel] = useState<LeerkrachtProfiel | null>(null);
+
+  const [loginGebruikersnaam, setLoginGebruikersnaam] = useState("");
+  const [loginWachtwoord, setLoginWachtwoord] = useState("");
+
+  const [regNaam, setRegNaam] = useState("");
+  const [regGebruikersnaam, setRegGebruikersnaam] = useState("");
+  const [regVak, setRegVak] = useState("");
+  const [regWachtwoord, setRegWachtwoord] = useState("");
+  const [regSchoolcode, setRegSchoolcode] = useState("");
+
   const [loginLaden, setLoginLaden] = useState(false);
   const [loginFout, setLoginFout] = useState("");
 
@@ -119,7 +137,10 @@ export default function LeerkrachtPage() {
   const [toonTekstInDetail, setToonTekstInDetail] = useState(false);
 
   // Leerlingenbeheer
-  const [leerlingen, setLeerlingen] = useState<LeerlingItem[]>([]);
+  const [mijnLeerlingen, setMijnLeerlingen] = useState<LeerlingItem[]>([]);
+  const [overigeLeerlingen, setOverigeLeerlingen] = useState<LeerlingItem[]>(
+    [],
+  );
   const [llNaam, setLlNaam] = useState("");
   const [llGebruikersnaam, setLlGebruikersnaam] = useState("");
   const [llKlas, setLlKlas] = useState("");
@@ -130,12 +151,34 @@ export default function LeerkrachtPage() {
   } | null>(null);
   const [llOpslaanLaden, setLlOpslaanLaden] = useState(false);
   const [llKlasFilter, setLlKlasFilter] = useState("Alle");
+  const [teKoppelenKlas, setTeKoppelenKlas] = useState("");
+  const [teKoppelenLeerlingId, setTeKoppelenLeerlingId] = useState("");
 
-  async function laadGegevens(pw: string) {
+  // Herstel sessie indien al aangemeld
+  useEffect(() => {
+    const opgeslagen = localStorage.getItem("leestool_leerkracht");
+    if (opgeslagen) {
+      try {
+        const parsed = JSON.parse(opgeslagen);
+        if (parsed.token && parsed.leerkracht) {
+          setToken(parsed.token);
+          setProfiel(parsed.leerkracht);
+          laadGegevens(parsed.token);
+        }
+      } catch {
+        localStorage.removeItem("leestool_leerkracht");
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function laadGegevens(sessieToken: string) {
     const [resOef, resLl] = await Promise.all([
-      fetch("/api/leerkracht", { headers: { "x-leerkracht-wachtwoord": pw } }),
+      fetch("/api/leerkracht", {
+        headers: { "x-leerkracht-token": sessieToken },
+      }),
       fetch("/api/leerkracht/leerlingen", {
-        headers: { "x-leerkracht-wachtwoord": pw },
+        headers: { "x-leerkracht-token": sessieToken },
       }),
     ]);
 
@@ -147,7 +190,8 @@ export default function LeerkrachtPage() {
 
     if (resLl.ok) {
       const dataLl = await resLl.json();
-      setLeerlingen(dataLl.leerlingen || []);
+      setMijnLeerlingen(dataLl.mijnLeerlingen || []);
+      setOverigeLeerlingen(dataLl.overigeLeerlingen || []);
     }
 
     return true;
@@ -158,16 +202,77 @@ export default function LeerkrachtPage() {
     setLoginFout("");
     setLoginLaden(true);
 
-    const gelukt = await laadGegevens(wachtwoord);
-    setLoginLaden(false);
+    const res = await fetch("/api/leerkracht/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        actie: "login",
+        gebruikersnaam: loginGebruikersnaam,
+        wachtwoord: loginWachtwoord,
+      }),
+    });
 
-    if (gelukt) {
-      setIngelogd(true);
-    } else {
-      setLoginFout(
-        "Onjuist wachtwoord. Controleer LEERKRACHT_WACHTWOORD in je .env.local bestand.",
-      );
+    const data = await res.json();
+    if (!res.ok) {
+      setLoginFout(data.error || "Inloggen mislukt.");
+      setLoginLaden(false);
+      return;
     }
+
+    setToken(data.token);
+    setProfiel(data.leerkracht);
+    localStorage.setItem(
+      "leestool_leerkracht",
+      JSON.stringify({ token: data.token, leerkracht: data.leerkracht }),
+    );
+    await laadGegevens(data.token);
+    setLoginWachtwoord("");
+    setLoginLaden(false);
+  }
+
+  async function handleRegistreer(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginFout("");
+    setLoginLaden(true);
+
+    const res = await fetch("/api/leerkracht/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        actie: "registreer",
+        volledige_naam: regNaam,
+        gebruikersnaam: regGebruikersnaam,
+        vak: regVak,
+        wachtwoord: regWachtwoord,
+        schoolcode: regSchoolcode,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      setLoginFout(data.error || "Registreren mislukt.");
+      setLoginLaden(false);
+      return;
+    }
+
+    setToken(data.token);
+    setProfiel(data.leerkracht);
+    localStorage.setItem(
+      "leestool_leerkracht",
+      JSON.stringify({ token: data.token, leerkracht: data.leerkracht }),
+    );
+    await laadGegevens(data.token);
+    setLoginLaden(false);
+  }
+
+  function handleUitloggen() {
+    localStorage.removeItem("leestool_leerkracht");
+    setToken("");
+    setProfiel(null);
+    setOefeningen([]);
+    setResultaten([]);
+    setMijnLeerlingen([]);
+    setOverigeLeerlingen([]);
   }
 
   function resetFormulier() {
@@ -359,7 +464,7 @@ export default function LeerkrachtPage() {
       method: wasBewerking ? "PUT" : "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-leerkracht-wachtwoord": wachtwoord,
+        "x-leerkracht-token": token,
       },
       body: JSON.stringify({
         id: bewerkId,
@@ -386,10 +491,10 @@ export default function LeerkrachtPage() {
     setMelding({
       type: "ok",
       tekst: wasBewerking
-        ? "Wijzigingen opgeslagen! De opdracht is meteen bijgewerkt voor je leerlingen."
-        : "Opdracht opgeslagen! Ze staat nu meteen klaar op het leerlingendashboard.",
+        ? "Wijzigingen opgeslagen! De opdracht is meteen bijgewerkt voor jouw leerlingen."
+        : `Opdracht opgeslagen onder het vak ${profiel?.vak}!`,
     });
-    await laadGegevens(wachtwoord);
+    await laadGegevens(token);
   }
 
   async function handleVerwijderOpdracht(id: string, opdrachtTitel: string) {
@@ -403,12 +508,12 @@ export default function LeerkrachtPage() {
 
     const res = await fetch(`/api/leerkracht?id=${id}`, {
       method: "DELETE",
-      headers: { "x-leerkracht-wachtwoord": wachtwoord },
+      headers: { "x-leerkracht-token": token },
     });
 
     if (res.ok) {
       if (bewerkId === id) resetFormulier();
-      await laadGegevens(wachtwoord);
+      await laadGegevens(token);
     }
   }
 
@@ -416,7 +521,7 @@ export default function LeerkrachtPage() {
     const opdrachtTitel = r.oefeningen?.titel || "deze opdracht";
     if (
       !confirm(
-        `Weet je zeker dat je de inzending van ${r.leerling_naam} voor "${opdrachtTitel}" wilt verwijderen? De opdracht komt bij deze leerling weer op 'niet gemaakt' te staan.`,
+        `Weet je zeker dat je de inzending van ${r.leerling_naam} voor "${opdrachtTitel}" wilt verwijderen?`,
       )
     ) {
       return;
@@ -424,19 +529,18 @@ export default function LeerkrachtPage() {
 
     const res = await fetch(`/api/leerkracht?resultaat_id=${r.id}`, {
       method: "DELETE",
-      headers: { "x-leerkracht-wachtwoord": wachtwoord },
+      headers: { "x-leerkracht-token": token },
     });
 
     if (res.ok) {
       if (geselecteerdResultaat?.id === r.id) {
         setGeselecteerdResultaat(null);
       }
-      await laadGegevens(wachtwoord);
-    } else {
-      alert("Kon de inzending niet verwijderen.");
+      await laadGegevens(token);
     }
   }
 
+  // Leerlingaccount aanmaken
   async function handleLeerlingAanmaken(e: React.FormEvent) {
     e.preventDefault();
     setLlMelding(null);
@@ -459,9 +563,10 @@ export default function LeerkrachtPage() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-leerkracht-wachtwoord": wachtwoord,
+        "x-leerkracht-token": token,
       },
       body: JSON.stringify({
+        actie: "nieuw_account",
         volledige_naam: llNaam,
         gebruikersnaam: llGebruikersnaam,
         klas: llKlas,
@@ -482,12 +587,76 @@ export default function LeerkrachtPage() {
 
     setLlMelding({
       type: "ok",
-      tekst: `Account aangemaakt voor ${llNaam.trim()} (${llGebruikersnaam.trim().toLowerCase()}).`,
+      tekst: `Account aangemaakt en gekoppeld voor ${llNaam.trim()} (${llGebruikersnaam
+        .trim()
+        .toLowerCase()}).`,
     });
     setLlNaam("");
     setLlGebruikersnaam("");
     setLlWachtwoord("");
-    await laadGegevens(wachtwoord);
+    await laadGegevens(token);
+  }
+
+  // Bestaande klasgroep koppelen
+  async function handleKoppelKlas() {
+    if (!teKoppelenKlas) return;
+    setLlMelding(null);
+    setLlOpslaanLaden(true);
+
+    const res = await fetch("/api/leerkracht/leerlingen", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-leerkracht-token": token,
+      },
+      body: JSON.stringify({
+        actie: "koppel_klas",
+        klas: teKoppelenKlas,
+      }),
+    });
+
+    const data = await res.json();
+    setLlOpslaanLaden(false);
+
+    if (res.ok) {
+      setLlMelding({
+        type: "ok",
+        tekst: `Klas ${teKoppelenKlas} (${data.aantal} leerlingen) is aan jou gekoppeld!`,
+      });
+      setTeKoppelenKlas("");
+      await laadGegevens(token);
+    } else {
+      setLlMelding({ type: "fout", tekst: data.error || "Koppelen mislukt." });
+    }
+  }
+
+  // Enkele bestaande leerling koppelen
+  async function handleKoppelEnkeleLeerling() {
+    if (!teKoppelenLeerlingId) return;
+    setLlMelding(null);
+    setLlOpslaanLaden(true);
+
+    const res = await fetch("/api/leerkracht/leerlingen", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-leerkracht-token": token,
+      },
+      body: JSON.stringify({
+        actie: "koppel_leerling",
+        leerling_id: teKoppelenLeerlingId,
+      }),
+    });
+
+    setLlOpslaanLaden(false);
+    if (res.ok) {
+      setLlMelding({
+        type: "ok",
+        tekst: "Leerling toegevoegd aan jouw groep.",
+      });
+      setTeKoppelenLeerlingId("");
+      await laadGegevens(token);
+    }
   }
 
   async function handleWachtwoordReset(ll: LeerlingItem) {
@@ -500,7 +669,7 @@ export default function LeerkrachtPage() {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        "x-leerkracht-wachtwoord": wachtwoord,
+        "x-leerkracht-token": token,
       },
       body: JSON.stringify({ id: ll.id, nieuw_wachtwoord: nieuw.trim() }),
     });
@@ -510,10 +679,10 @@ export default function LeerkrachtPage() {
     }
   }
 
-  async function handleVerwijderLeerling(ll: LeerlingItem) {
+  async function handleOntkoppelLeerling(ll: LeerlingItem) {
     if (
       !confirm(
-        `Weet je zeker dat je het account van ${ll.volledige_naam} (en al diens resultaten) wilt verwijderen?`,
+        `Wil je ${ll.volledige_naam} ontkoppelen van jouw vak? (Als deze leerling bij geen enkele andere leerkracht zit, wordt het account ook verwijderd.)`,
       )
     ) {
       return;
@@ -521,11 +690,11 @@ export default function LeerkrachtPage() {
 
     const res = await fetch(`/api/leerkracht/leerlingen?id=${ll.id}`, {
       method: "DELETE",
-      headers: { "x-leerkracht-wachtwoord": wachtwoord },
+      headers: { "x-leerkracht-token": token },
     });
 
     if (res.ok) {
-      await laadGegevens(wachtwoord);
+      await laadGegevens(token);
     }
   }
 
@@ -554,16 +723,21 @@ export default function LeerkrachtPage() {
 
   const leerlingKlassen = [
     "Alle",
-    ...Array.from(new Set(leerlingen.map((l) => l.klas))),
+    ...Array.from(new Set(mijnLeerlingen.map((l) => l.klas))),
   ];
   const gefilterdeLeerlingen =
     llKlasFilter === "Alle"
-      ? leerlingen
-      : leerlingen.filter((l) => l.klas === llKlasFilter);
+      ? mijnLeerlingen
+      : mijnLeerlingen.filter((l) => l.klas === llKlasFilter);
 
-  if (!ingelogd) {
+  const beschikbareKlassenOmTeKoppelen = Array.from(
+    new Set(overigeLeerlingen.map((l) => l.klas)),
+  );
+
+  // LOGIN / REGISTRATIE SCHERM VOOR LEERKRACHTEN
+  if (!profiel) {
     return (
-      <main className="min-h-screen bg-slate-100 flex items-center justify-center px-4 text-slate-800">
+      <main className="min-h-screen bg-slate-100 flex items-center justify-center px-4 py-10 text-slate-800">
         <div className="max-w-md w-full bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-bold uppercase tracking-wider bg-slate-100 text-slate-600 px-3 py-1 rounded-full">
@@ -574,38 +748,172 @@ export default function LeerkrachtPage() {
             </Link>
           </div>
 
-          <h1 className="text-2xl font-bold mb-2">Inloggen als leerkracht</h1>
-          <p className="text-slate-600 text-sm mb-6">
-            Voer het leerkrachtwachtwoord in om opdrachten, leerlingaccounts en
-            resultaten te beheren.
-          </p>
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-sm font-semibold mb-1">
-                Wachtwoord
-              </label>
-              <input
-                type="password"
-                value={wachtwoord}
-                onChange={(e) => setWachtwoord(e.target.value)}
-                placeholder="••••••••"
-                className="w-full p-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            {loginFout && (
-              <p className="text-sm text-red-600 font-medium">{loginFout}</p>
-            )}
-
+          <div className="flex border-b border-slate-200 mb-6">
             <button
-              type="submit"
-              disabled={loginLaden}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition cursor-pointer"
+              type="button"
+              onClick={() => {
+                setAuthModus("login");
+                setLoginFout("");
+              }}
+              className={`flex-1 pb-2.5 text-sm font-semibold border-b-2 transition cursor-pointer ${
+                authModus === "login"
+                  ? "border-blue-600 text-blue-600"
+                  : "border-transparent text-slate-500 hover:text-slate-700"
+              }`}
             >
-              {loginLaden ? "Controleren..." : "Open dashboard"}
+              Inloggen
             </button>
-          </form>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthModus("registreer");
+                setLoginFout("");
+              }}
+              className={`flex-1 pb-2.5 text-sm font-semibold border-b-2 transition cursor-pointer ${
+                authModus === "registreer"
+                  ? "border-blue-600 text-blue-600"
+                  : "border-transparent text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              Nieuw account maken
+            </button>
+          </div>
+
+          {authModus === "login" ? (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <h1 className="text-xl font-bold">Aanmelden als leerkracht</h1>
+              <div>
+                <label className="block text-sm font-semibold mb-1">
+                  Gebruikersnaam
+                </label>
+                <input
+                  type="text"
+                  value={loginGebruikersnaam}
+                  onChange={(e) => setLoginGebruikersnaam(e.target.value)}
+                  placeholder="bv. evi.vermeeren"
+                  autoComplete="username"
+                  className="w-full p-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold mb-1">
+                  Persoonlijk wachtwoord
+                </label>
+                <input
+                  type="password"
+                  value={loginWachtwoord}
+                  onChange={(e) => setLoginWachtwoord(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  className="w-full p-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {loginFout && (
+                <p className="text-sm text-red-600 font-medium">{loginFout}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginLaden}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition cursor-pointer"
+              >
+                {loginLaden ? "Inloggen..." : "Open mijn dashboard"}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleRegistreer} className="space-y-3.5">
+              <h1 className="text-xl font-bold">
+                Leerkrachtaccount registreren
+              </h1>
+              <p className="text-xs text-slate-500">
+                Maak je eigen profiel aan voor jouw vak met de algemene
+                schoolcode.
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Naam (zoals leerlingen je zien)
+                </label>
+                <input
+                  type="text"
+                  value={regNaam}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRegNaam(val);
+                    setRegGebruikersnaam(maakGebruikersnaamSuggestie(val));
+                  }}
+                  placeholder="bv. Mevrouw Vermeêren"
+                  className="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Vak</label>
+                <input
+                  type="text"
+                  value={regVak}
+                  onChange={(e) => setRegVak(e.target.value)}
+                  placeholder="bv. Seminarie Taal & ICT"
+                  className="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Gebruikersnaam
+                </label>
+                <input
+                  type="text"
+                  value={regGebruikersnaam}
+                  onChange={(e) => setRegGebruikersnaam(e.target.value)}
+                  placeholder="bv. mevrouw.vermeeren"
+                  className="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Kies een persoonlijk wachtwoord
+                </label>
+                <input
+                  type="password"
+                  value={regWachtwoord}
+                  onChange={(e) => setRegWachtwoord(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  Algemene schoolcode
+                </label>
+                <input
+                  type="password"
+                  value={regSchoolcode}
+                  onChange={(e) => setRegSchoolcode(e.target.value)}
+                  placeholder="Schoolcode van de beheerder"
+                  className="w-full p-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {loginFout && (
+                <p className="text-sm text-red-600 font-medium">{loginFout}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginLaden}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition cursor-pointer"
+              >
+                {loginLaden
+                  ? "Account aanmaken..."
+                  : "Account aanmaken & openen"}
+              </button>
+            </form>
+          )}
         </div>
       </main>
     );
@@ -617,17 +925,33 @@ export default function LeerkrachtPage() {
         {/* Header */}
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold">Leerkrachtendashboard</h1>
-            <p className="text-slate-500 text-sm">
-              Beheer opdrachten, leerlingaccounts en resultaten per klas
-            </p>
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-xs font-bold bg-indigo-100 text-indigo-800 px-2.5 py-0.5 rounded-full">
+                Vak: {profiel.vak}
+              </span>
+              <span className="text-xs text-slate-400">
+                ({profiel.gebruikersnaam})
+              </span>
+            </div>
+            <h1 className="text-2xl font-bold">
+              Welkom, {profiel.volledige_naam}
+            </h1>
           </div>
-          <Link
-            href="/"
-            className="inline-block bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold px-4 py-2 rounded-lg transition self-start sm:self-auto"
-          >
-            ← Bekijk leerlingenscherm
-          </Link>
+
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <Link
+              href="/"
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold px-3.5 py-2 rounded-lg transition"
+            >
+              Leerlingenscherm
+            </Link>
+            <button
+              onClick={handleUitloggen}
+              className="bg-red-50 hover:bg-red-100 text-red-600 text-sm font-semibold px-3.5 py-2 rounded-lg transition cursor-pointer"
+            >
+              Uitloggen
+            </button>
+          </div>
         </div>
 
         {/* Tabs */}
@@ -653,7 +977,7 @@ export default function LeerkrachtPage() {
                 : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
             }`}
           >
-            Opdrachten & resultaten ({oefeningen.length})
+            Mijn opdrachten & resultaten ({oefeningen.length})
           </button>
           <button
             onClick={() => setActieveTab("leerlingen")}
@@ -663,7 +987,7 @@ export default function LeerkrachtPage() {
                 : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
             }`}
           >
-            Leerlingen & accounts ({leerlingen.length})
+            Mijn leerlingen & groepen ({mijnLeerlingen.length})
           </button>
         </div>
 
@@ -692,7 +1016,7 @@ export default function LeerkrachtPage() {
             )}
 
             <h2 className="text-xl font-bold border-b border-slate-100 pb-3">
-              1. Leestekst & instellingen
+              1. Leestekst & instellingen ({profiel.vak})
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -731,14 +1055,16 @@ export default function LeerkrachtPage() {
 
             <div>
               <div className="flex justify-between items-center mb-1">
-                <label className="block text-sm font-semibold">Leestekst</label>
+                <label className="block text-sm font-semibold">
+                  Leestekst (gebruik Enter voor alinea&apos;s)
+                </label>
                 <span className="text-xs text-slate-400">
                   {aantalWoorden} woorden (±{" "}
                   {Math.max(1, Math.round(aantalWoorden / 180))} min. leestijd)
                 </span>
               </div>
               <textarea
-                rows={6}
+                rows={7}
                 value={tekst}
                 onChange={(e) => setTekst(e.target.value)}
                 placeholder="Plak of typ hier de volledige leestekst voor de leerlingen..."
@@ -848,11 +1174,6 @@ export default function LeerkrachtPage() {
                           placeholder="bv. binnen drie seconden"
                           className="w-full p-2.5 bg-green-50/70 border border-green-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                         />
-                        <p className="text-xs text-slate-500">
-                          De leerling moet dit exact overtypen. Hoofdletters,
-                          dubbele spaties en een punt op het einde worden
-                          automatisch genegeerd bij het nakijken.
-                        </p>
                       </div>
                     ) : (
                       <div className="space-y-2">
@@ -883,7 +1204,6 @@ export default function LeerkrachtPage() {
                                     ),
                                   )
                                 }
-                                title="Duid aan als juist antwoord"
                                 className="w-4 h-4 accent-green-600 cursor-pointer"
                               />
                               <input
@@ -905,7 +1225,6 @@ export default function LeerkrachtPage() {
                                   type="button"
                                   onClick={() => verwijderOptie(vIdx, oIdx)}
                                   className="text-xs text-slate-400 hover:text-red-600 px-1 cursor-pointer"
-                                  title="Optie verwijderen"
                                 >
                                   ✕
                                 </button>
@@ -954,16 +1273,16 @@ export default function LeerkrachtPage() {
           </form>
         )}
 
-        {/* TAB 2: OVERZICHT OPDRACHTEN & RESULTATEN */}
+        {/* TAB 2: EIGEN OPDRACHTEN & RESULTATEN */}
         {actieveTab === "beheer" && (
           <div className="space-y-8">
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
               <h2 className="text-lg font-bold mb-4">
-                Gepubliceerde opdrachten
+                Mijn opdrachten ({profiel.vak})
               </h2>
               {oefeningen.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Nog geen opdrachten gevonden.
+                  Je hebt nog geen opdrachten aangemaakt voor jouw vak.
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100">
@@ -1009,7 +1328,7 @@ export default function LeerkrachtPage() {
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                 <h2 className="text-lg font-bold">
-                  Resultaten leerlingen ({gefilterdeResultaten.length})
+                  Resultaten voor {profiel.vak} ({gefilterdeResultaten.length})
                 </h2>
                 <div className="flex flex-wrap gap-2">
                   <select
@@ -1110,7 +1429,6 @@ export default function LeerkrachtPage() {
                                 handleVerwijderResultaat(r);
                               }}
                               className="text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded-lg cursor-pointer"
-                              title="Verwijder inzending zodat de leerling opnieuw kan starten"
                             >
                               Verwijderen
                             </button>
@@ -1125,9 +1443,73 @@ export default function LeerkrachtPage() {
           </div>
         )}
 
-        {/* TAB 3: LEERLINGEN & ACCOUNTS */}
+        {/* TAB 3: MIJN LEERLINGEN & GROEPEN */}
         {actieveTab === "leerlingen" && (
           <div className="space-y-8">
+            {/* Bestaande klas of leerling van school koppelen */}
+            {overigeLeerlingen.length > 0 && (
+              <div className="bg-indigo-50/70 p-6 rounded-2xl border border-indigo-200 space-y-4">
+                <div>
+                  <h2 className="text-lg font-bold text-indigo-950">
+                    Bestaande klasgroep of leerling koppelen
+                  </h2>
+                  <p className="text-xs text-indigo-800">
+                    Heeft een collega deze leerlingen al aangemaakt? Koppel ze
+                    hier aan jouw vak zodat ze ook jouw opdrachten zien.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="flex gap-2">
+                    <select
+                      value={teKoppelenKlas}
+                      onChange={(e) => setTeKoppelenKlas(e.target.value)}
+                      className="flex-1 p-2.5 border border-indigo-300 rounded-lg text-sm bg-white"
+                    >
+                      <option value="">Kies een klasgroep...</option>
+                      {beschikbareKlassenOmTeKoppelen.map((k) => (
+                        <option key={k} value={k}>
+                          Klas {k}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleKoppelKlas}
+                      disabled={!teKoppelenKlas || llOpslaanLaden}
+                      className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg cursor-pointer"
+                    >
+                      Koppel klas
+                    </button>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <select
+                      value={teKoppelenLeerlingId}
+                      onChange={(e) => setTeKoppelenLeerlingId(e.target.value)}
+                      className="flex-1 p-2.5 border border-indigo-300 rounded-lg text-sm bg-white"
+                    >
+                      <option value="">Of kies één leerling...</option>
+                      {overigeLeerlingen.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.volledige_naam} ({l.klas})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleKoppelEnkeleLeerling}
+                      disabled={!teKoppelenLeerlingId || llOpslaanLaden}
+                      className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg cursor-pointer"
+                    >
+                      Koppelen
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Nieuw leerlingaccount aanmaken */}
             <form
               onSubmit={handleLeerlingAanmaken}
               className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4"
@@ -1211,14 +1593,17 @@ export default function LeerkrachtPage() {
                 disabled={llOpslaanLaden}
                 className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 rounded-lg transition cursor-pointer"
               >
-                {llOpslaanLaden ? "Aanmaken..." : "+ Account aanmaken"}
+                {llOpslaanLaden
+                  ? "Aanmaken..."
+                  : "+ Account aanmaken & koppelen"}
               </button>
             </form>
 
+            {/* Overzicht gekoppelde leerlingen */}
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                 <h2 className="text-lg font-bold">
-                  Bestaande leerlingaccounts ({gefilterdeLeerlingen.length})
+                  Mijn gekoppelde leerlingen ({gefilterdeLeerlingen.length})
                 </h2>
                 <select
                   value={llKlasFilter}
@@ -1235,8 +1620,8 @@ export default function LeerkrachtPage() {
 
               {gefilterdeLeerlingen.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Nog geen leerlingaccounts aangemaakt. Maak hierboven je eerste
-                  testaccount aan!
+                  Nog geen leerlingen aan jouw groep gekoppeld. Maak hierboven
+                  een account aan of koppel een bestaande klas.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -1269,10 +1654,10 @@ export default function LeerkrachtPage() {
                               Wachtwoord
                             </button>
                             <button
-                              onClick={() => handleVerwijderLeerling(ll)}
+                              onClick={() => handleOntkoppelLeerling(ll)}
                               className="text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded-lg cursor-pointer"
                             >
-                              Verwijderen
+                              Ontkoppelen
                             </button>
                           </td>
                         </tr>
@@ -1327,7 +1712,6 @@ export default function LeerkrachtPage() {
               <button
                 onClick={() => setGeselecteerdResultaat(null)}
                 className="text-slate-400 hover:text-slate-700 text-lg font-bold px-2 cursor-pointer"
-                title="Sluiten"
               >
                 ✕
               </button>
@@ -1386,8 +1770,7 @@ export default function LeerkrachtPage() {
             geselecteerdResultaat.antwoorden.length === 0 ? (
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-900">
                 Voor deze oudere inzending werden de individuele antwoorden nog
-                niet bewaard (enkel de totaalscore). Nieuwe inzendingen tonen
-                hier elk antwoord afzonderlijk.
+                niet bewaard.
               </div>
             ) : (
               <div className="space-y-4">

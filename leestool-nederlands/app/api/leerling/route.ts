@@ -10,6 +10,44 @@ function getAdminClient() {
   );
 }
 
+async function haalOpdrachtenEnVoortgang(
+  supabase: ReturnType<typeof getAdminClient>,
+  leerlingId: string,
+) {
+  // 1. Zoek alle leerkrachten die aan deze leerling gekoppeld zijn
+  const { data: koppelingen } = await supabase
+    .from("leerkracht_leerlingen")
+    .select("leerkracht_id")
+    .eq("leerling_id", leerlingId);
+
+  const leerkrachtIds = (koppelingen || []).map((k) => k.leerkracht_id);
+
+  // 2. Haal enkel de opdrachten van die leerkrachten op (met vak & naam)
+  const oefeningenPromise =
+    leerkrachtIds.length > 0
+      ? supabase
+          .from("oefeningen")
+          .select("*, leerkrachten(id, volledige_naam, vak)")
+          .in("leerkracht_id", leerkrachtIds)
+          .order("aangemaakt_op", { ascending: false })
+      : Promise.resolve({ data: [] });
+
+  const resultatenPromise = supabase
+    .from("resultaten")
+    .select("oefening_id, score, totaal")
+    .eq("leerling_id", leerlingId);
+
+  const [{ data: oefeningen }, { data: resultaten }] = await Promise.all([
+    oefeningenPromise,
+    resultatenPromise,
+  ]);
+
+  return {
+    oefeningen: oefeningen || [],
+    resultaten: resultaten || [],
+  };
+}
+
 export async function POST(req: NextRequest) {
   const body = await req.json();
   const supabase = getAdminClient();
@@ -43,10 +81,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { data: resultaten } = await supabase
-      .from("resultaten")
-      .select("oefening_id, score, totaal")
-      .eq("leerling_id", leerling.id);
+    const { oefeningen, resultaten } = await haalOpdrachtenEnVoortgang(
+      supabase,
+      leerling.id,
+    );
 
     return NextResponse.json({
       leerling: {
@@ -55,23 +93,23 @@ export async function POST(req: NextRequest) {
         volledige_naam: leerling.volledige_naam,
         klas: leerling.klas,
       },
-      resultaten: resultaten || [],
+      oefeningen,
+      resultaten,
     });
   }
 
-  // 2. VOORTGANG VERNIEUWEN VOOR INGELOGDE LEERLING
+  // 2. DASHBOARD VERNIEUWEN VOOR INGELOGDE LEERLING
   if (body.actie === "voortgang") {
     const { leerling_id } = body;
     if (!leerling_id) {
       return NextResponse.json({ error: "Geen leerling-ID." }, { status: 400 });
     }
 
-    const { data: resultaten } = await supabase
-      .from("resultaten")
-      .select("oefening_id, score, totaal")
-      .eq("leerling_id", leerling_id);
-
-    return NextResponse.json({ resultaten: resultaten || [] });
+    const { oefeningen, resultaten } = await haalOpdrachtenEnVoortgang(
+      supabase,
+      leerling_id,
+    );
+    return NextResponse.json({ oefeningen, resultaten });
   }
 
   // 3. RESULTAAT + INDIVIDUELE ANTWOORDEN OPSLAAN

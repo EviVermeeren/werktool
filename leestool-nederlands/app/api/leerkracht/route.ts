@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { verifieerLeerkrachtToken } from "@/utils/wachtwoord";
 
 function getAdminClient() {
   return createClient(
@@ -9,12 +10,6 @@ function getAdminClient() {
   );
 }
 
-function controleerWachtwoord(req: NextRequest) {
-  const ingevoerd = req.headers.get("x-leerkracht-wachtwoord");
-  const verwacht = process.env.LEERKRACHT_WACHTWOORD;
-  return Boolean(verwacht && ingevoerd === verwacht);
-}
-
 interface VraagPayload {
   type?: "meerkeuze" | "open";
   vraagtekst: string;
@@ -22,11 +17,14 @@ interface VraagPayload {
   juist_antwoord: string;
 }
 
-// GET: Haal alle opdrachten (inclusief volledige vragen) en resultaten op
+// GET: Haal enkel de opdrachten en resultaten van de ingelogde leerkracht op
 export async function GET(req: NextRequest) {
-  if (!controleerWachtwoord(req)) {
+  const leerkrachtId = verifieerLeerkrachtToken(
+    req.headers.get("x-leerkracht-token"),
+  );
+  if (!leerkrachtId) {
     return NextResponse.json(
-      { error: "Onjuist leerkrachtwachtwoord." },
+      { error: "Niet aangemeld als leerkracht." },
       { status: 401 },
     );
   }
@@ -38,10 +36,12 @@ export async function GET(req: NextRequest) {
       supabase
         .from("oefeningen")
         .select("*, vragen(*)")
+        .eq("leerkracht_id", leerkrachtId)
         .order("aangemaakt_op", { ascending: false }),
       supabase
         .from("resultaten")
-        .select("*, oefeningen(titel, categorie, tekst)")
+        .select("*, oefeningen!inner(titel, categorie, tekst, leerkracht_id)")
+        .eq("oefeningen.leerkracht_id", leerkrachtId)
         .order("aangemaakt_op", { ascending: false }),
     ]);
 
@@ -58,11 +58,14 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ oefeningen, resultaten });
 }
 
-// POST: Nieuwe leesoefening + vragen opslaan
+// POST: Nieuwe leesoefening aanmaken op naam van deze leerkracht
 export async function POST(req: NextRequest) {
-  if (!controleerWachtwoord(req)) {
+  const leerkrachtId = verifieerLeerkrachtToken(
+    req.headers.get("x-leerkracht-token"),
+  );
+  if (!leerkrachtId) {
     return NextResponse.json(
-      { error: "Onjuist leerkrachtwachtwoord." },
+      { error: "Niet aangemeld als leerkracht." },
       { status: 401 },
     );
   }
@@ -88,6 +91,7 @@ export async function POST(req: NextRequest) {
     .from("oefeningen")
     .insert([
       {
+        leerkracht_id: leerkrachtId,
         titel: titel.trim(),
         tekst: tekst.trim(),
         categorie: categorie || "Les",
@@ -125,11 +129,14 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ success: true, oefening: nieuweOefening });
 }
 
-// PUT: Bestaande opdracht en vragen bijwerken
+// PUT: Eigen opdracht bijwerken
 export async function PUT(req: NextRequest) {
-  if (!controleerWachtwoord(req)) {
+  const leerkrachtId = verifieerLeerkrachtToken(
+    req.headers.get("x-leerkracht-token"),
+  );
+  if (!leerkrachtId) {
     return NextResponse.json(
-      { error: "Onjuist leerkrachtwachtwoord." },
+      { error: "Niet aangemeld als leerkracht." },
       { status: 401 },
     );
   }
@@ -160,7 +167,8 @@ export async function PUT(req: NextRequest) {
       categorie: categorie || "Les",
       ai_toegestaan: Boolean(ai_toegestaan),
     })
-    .eq("id", id);
+    .eq("id", id)
+    .eq("leerkracht_id", leerkrachtId);
 
   if (err1) {
     return NextResponse.json({ error: err1.message }, { status: 500 });
@@ -193,11 +201,14 @@ export async function PUT(req: NextRequest) {
   return NextResponse.json({ success: true });
 }
 
-// DELETE: Een opdracht of een losse leerlinginzending verwijderen
+// DELETE: Eigen opdracht of een inzending op een eigen opdracht verwijderen
 export async function DELETE(req: NextRequest) {
-  if (!controleerWachtwoord(req)) {
+  const leerkrachtId = verifieerLeerkrachtToken(
+    req.headers.get("x-leerkracht-token"),
+  );
+  if (!leerkrachtId) {
     return NextResponse.json(
-      { error: "Onjuist leerkrachtwachtwoord." },
+      { error: "Niet aangemeld als leerkracht." },
       { status: 401 },
     );
   }
@@ -207,6 +218,20 @@ export async function DELETE(req: NextRequest) {
   const supabase = getAdminClient();
 
   if (resultaatId) {
+    const { data: resItem } = await supabase
+      .from("resultaten")
+      .select("id, oefeningen!inner(leerkracht_id)")
+      .eq("id", resultaatId)
+      .eq("oefeningen.leerkracht_id", leerkrachtId)
+      .single();
+
+    if (!resItem) {
+      return NextResponse.json(
+        { error: "Inzending niet gevonden." },
+        { status: 404 },
+      );
+    }
+
     const { error } = await supabase
       .from("resultaten")
       .delete()
@@ -221,7 +246,9 @@ export async function DELETE(req: NextRequest) {
     const { error } = await supabase
       .from("oefeningen")
       .delete()
-      .eq("id", opdrachtId);
+      .eq("id", opdrachtId)
+      .eq("leerkracht_id", leerkrachtId);
+
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }

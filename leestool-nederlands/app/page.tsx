@@ -17,6 +17,11 @@ interface Oefening {
   categorie: string;
   ai_toegestaan: boolean;
   aangemaakt_op?: string;
+  leerkrachten?: {
+    id: string;
+    volledige_naam: string;
+    vak: string;
+  } | null;
 }
 
 interface Vraag {
@@ -56,6 +61,7 @@ export default function LeesToolPage() {
 
   // Dashboard & voortgang
   const [alleOefeningen, setAlleOefeningen] = useState<Oefening[]>([]);
+  const [gekozenVak, setGekozenVak] = useState<string>("Alle vakken");
   const [gekozenCategorie, setGekozenCategorie] = useState<string>("Alles");
   const [voortgang, setVoortgang] = useState<VoortgangItem[]>([]);
 
@@ -138,22 +144,16 @@ export default function LeesToolPage() {
 
   async function laadDashboardVoorLeerling(leerlingId: string) {
     setLaden(true);
-    const [{ data: oefData }, voortgangRes] = await Promise.all([
-      supabase
-        .from("oefeningen")
-        .select("*")
-        .order("aangemaakt_op", { ascending: false }),
-      fetch("/api/leerling", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ actie: "voortgang", leerling_id: leerlingId }),
-      }),
-    ]);
+    const res = await fetch("/api/leerling", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actie: "voortgang", leerling_id: leerlingId }),
+    });
 
-    if (oefData) setAlleOefeningen(oefData);
-    if (voortgangRes.ok) {
-      const vData = await voortgangRes.json();
-      setVoortgang(vData.resultaten || []);
+    if (res.ok) {
+      const data = await res.json();
+      setAlleOefeningen(data.oefeningen || []);
+      setVoortgang(data.resultaten || []);
     }
 
     setLaden(false);
@@ -183,15 +183,9 @@ export default function LeesToolPage() {
     }
 
     setLeerling(data.leerling);
+    setAlleOefeningen(data.oefeningen || []);
     setVoortgang(data.resultaten || []);
     localStorage.setItem("leestool_leerling", JSON.stringify(data.leerling));
-
-    const { data: oefData } = await supabase
-      .from("oefeningen")
-      .select("*")
-      .order("aangemaakt_op", { ascending: false });
-
-    if (oefData) setAlleOefeningen(oefData);
 
     setWachtwoordInput("");
     setLaden(false);
@@ -201,9 +195,12 @@ export default function LeesToolPage() {
   function handleUitloggen() {
     localStorage.removeItem("leestool_leerling");
     setLeerling(null);
+    setAlleOefeningen([]);
     setVoortgang([]);
     setGebruikersnaamInput("");
     setWachtwoordInput("");
+    setGekozenVak("Alle vakken");
+    setGekozenCategorie("Alles");
     setStap("login");
   }
 
@@ -353,13 +350,27 @@ export default function LeesToolPage() {
     }
   }
 
+  const uniekeVakken = [
+    "Alle vakken",
+    ...Array.from(
+      new Set(
+        alleOefeningen
+          .map((o) => o.leerkrachten?.vak)
+          .filter((vak): vak is string => Boolean(vak)),
+      ),
+    ),
+  ];
+
   const categorieen = ["Alles", "Les", "Studie", "Uitbreiding"];
-  const gefilterdeOefeningen =
-    gekozenCategorie === "Alles"
-      ? alleOefeningen
-      : alleOefeningen.filter(
-          (o) => o.categorie?.toLowerCase() === gekozenCategorie.toLowerCase(),
-        );
+
+  const gefilterdeOefeningen = alleOefeningen.filter((o) => {
+    const matchVak =
+      gekozenVak === "Alle vakken" || o.leerkrachten?.vak === gekozenVak;
+    const matchCat =
+      gekozenCategorie === "Alles" ||
+      o.categorie?.toLowerCase() === gekozenCategorie.toLowerCase();
+    return matchVak && matchCat;
+  });
 
   const badgeKleur = (cat: string) => {
     switch (cat?.toLowerCase()) {
@@ -405,10 +416,10 @@ export default function LeesToolPage() {
       {/* STAP 1: INLOGGEN MET LEERLINGACCOUNT */}
       {stap === "login" && (
         <div className="max-w-md mx-auto bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
-          <h1 className="text-2xl font-bold mb-2">Leestool Nederlands</h1>
+          <h1 className="text-2xl font-bold mb-2">Leestool</h1>
           <p className="text-slate-600 mb-6 text-sm">
-            Log in met de gebruikersnaam en het wachtwoord dat je van je
-            leerkracht kreeg.
+            Log in met de gebruikersnaam en het wachtwoord dat je op school
+            kreeg.
           </p>
 
           <form onSubmit={handleLogin} className="space-y-4">
@@ -478,6 +489,26 @@ export default function LeesToolPage() {
             </button>
           </div>
 
+          {/* Filter op Vak */}
+          {uniekeVakken.length > 2 && (
+            <div className="flex flex-wrap gap-2 mb-3">
+              {uniekeVakken.map((vak) => (
+                <button
+                  key={vak}
+                  onClick={() => setGekozenVak(vak)}
+                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                    gekozenVak === vak
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "bg-white text-indigo-800 border border-indigo-200 hover:bg-indigo-50"
+                  }`}
+                >
+                  {vak}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Filter op Categorie */}
           <div className="flex flex-wrap gap-2 mb-6">
             {categorieen.map((cat) => (
               <button
@@ -496,8 +527,7 @@ export default function LeesToolPage() {
 
           {gefilterdeOefeningen.length === 0 ? (
             <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-slate-500">
-              Er staan nog geen opdrachten klaar in de categorie{" "}
-              <strong>{gekozenCategorie}</strong>.
+              Er staan nog geen opdrachten klaar voor deze selectie.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -509,16 +539,23 @@ export default function LeesToolPage() {
                     className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between hover:border-blue-300 transition"
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-2 mb-3">
-                        <span
-                          className={`text-xs font-bold px-3 py-1 rounded-full ${badgeKleur(
-                            item.categorie,
-                          )}`}
-                        >
-                          {item.categorie}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {item.leerkrachten?.vak && (
+                            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800">
+                              {item.leerkrachten.vak}
+                            </span>
+                          )}
+                          <span
+                            className={`text-xs font-bold px-2.5 py-1 rounded-full ${badgeKleur(
+                              item.categorie,
+                            )}`}
+                          >
+                            {item.categorie}
+                          </span>
+                        </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           {item.ai_toegestaan && (
                             <span className="text-xs font-medium bg-violet-100 text-violet-700 px-2.5 py-1 rounded-full">
                               ✨ Lees-hulp
@@ -532,7 +569,12 @@ export default function LeesToolPage() {
                         </div>
                       </div>
 
-                      <h2 className="text-lg font-bold mb-2">{item.titel}</h2>
+                      <h2 className="text-lg font-bold mb-1">{item.titel}</h2>
+                      {item.leerkrachten?.volledige_naam && (
+                        <p className="text-xs text-slate-400 mb-2">
+                          Door {item.leerkrachten.volledige_naam}
+                        </p>
+                      )}
                       <p className="text-slate-600 text-sm line-clamp-2 mb-4">
                         {item.tekst}
                       </p>
@@ -565,16 +607,22 @@ export default function LeesToolPage() {
             waarschuwingOpen ? "blur-md pointer-events-none" : ""
           }`}
         >
-          {/* Titelbalk bovenaan */}
           <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-slate-200 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
-              <span
-                className={`inline-block text-xs font-bold px-3 py-1 rounded-full mb-2 ${badgeKleur(
-                  oefening.categorie,
-                )}`}
-              >
-                {oefening.categorie}
-              </span>
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                {oefening.leerkrachten?.vak && (
+                  <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-100 text-indigo-800">
+                    {oefening.leerkrachten.vak}
+                  </span>
+                )}
+                <span
+                  className={`inline-block text-xs font-bold px-3 py-1 rounded-full ${badgeKleur(
+                    oefening.categorie,
+                  )}`}
+                >
+                  {oefening.categorie}
+                </span>
+              </div>
               <h1 className="text-xl sm:text-2xl font-bold">
                 {oefening.titel}
               </h1>
@@ -590,9 +638,7 @@ export default function LeesToolPage() {
             </div>
           </div>
 
-          {/* Twee kolommen naast elkaar op desktop */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-            {/* LINKERKOLOM: LEESTEKST */}
             <section className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-5">
                 <h2 className="text-sm font-bold uppercase tracking-wider text-blue-700">
@@ -611,7 +657,6 @@ export default function LeesToolPage() {
               </div>
             </section>
 
-            {/* RECHTERKOLOM: LEESVRAGEN */}
             <section className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-5">
                 <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700">
