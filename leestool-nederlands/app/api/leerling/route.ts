@@ -3,8 +3,52 @@ import { createClient } from "@supabase/supabase-js";
 import { controleerWachtwoordHash } from "@/utils/wachtwoord";
 
 const WINKEL_PRIJZEN: Record<string, number> = {
+  // Brillen & Hoeden
+  leesbril: 20,
   zonnebril: 25,
+  headset: 40,
+  tovenaarshoed: 45,
+  kroon: 60,
+  // Spulletjes voor erbij
+  plantje: 15,
+  boek: 20,
+  boba: 30,
+  controller: 35,
+  // Achtergronden
+  bg_strand: 30,
+  bg_bos: 35,
+  bg_bib: 40,
+  bg_ruimte: 50,
 };
+
+const BRIL_ITEMS = ["zonnebril", "leesbril"];
+const HOED_ITEMS = ["kroon", "tovenaarshoed", "headset"];
+const VOORWERP_ITEMS = ["boek", "controller", "boba", "plantje"];
+
+function berekenNieuweActieveItems(
+  huidigeActieve: string[],
+  itemId: string,
+  forceerAan: boolean,
+): string[] {
+  const isAlActief = huidigeActieve.includes(itemId);
+  if (!forceerAan && isAlActief) {
+    return huidigeActieve.filter((id) => id !== itemId);
+  }
+
+  let gefilterd = [...huidigeActieve];
+
+  if (itemId.startsWith("bg_")) {
+    gefilterd = gefilterd.filter((id) => !id.startsWith("bg_"));
+  } else if (BRIL_ITEMS.includes(itemId)) {
+    gefilterd = gefilterd.filter((id) => !BRIL_ITEMS.includes(id));
+  } else if (HOED_ITEMS.includes(itemId)) {
+    gefilterd = gefilterd.filter((id) => !HOED_ITEMS.includes(id));
+  } else if (VOORWERP_ITEMS.includes(itemId)) {
+    gefilterd = gefilterd.filter((id) => !VOORWERP_ITEMS.includes(id));
+  }
+
+  return gefilterd.includes(itemId) ? gefilterd : [...gefilterd, itemId];
+}
 
 function getAdminClient() {
   return createClient(
@@ -172,7 +216,7 @@ export async function POST(req: NextRequest) {
   // 3. STARTER-MASCOTTE KIEZEN
   if (body.actie === "kies_mascotte") {
     const { leerling_id, mascotte_dier, mascotte_naam } = body;
-    const geldigeDieren = ["hamster", "vos", "uil"];
+    const geldigeDieren = ["hamster", "vos", "uil", "kat", "panda", "kikker"];
 
     if (
       !leerling_id ||
@@ -256,9 +300,7 @@ export async function POST(req: NextRequest) {
     }
 
     const nieuweGekochte = [...gekochte, item_id];
-    const nieuweActieve = actieve.includes(item_id)
-      ? actieve
-      : [...actieve, item_id];
+    const nieuweActieve = berekenNieuweActieveItems(actieve, item_id, true);
     const nieuweMuntjes = huidigeMuntjes - prijs;
 
     const { data: bijgewerkt, error: errUpd } = await supabase
@@ -281,7 +323,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // 5. GEKOCHT ITEM OP- OF AFZETTEN
+  // 5. GEKOCHT ITEM AAN- OF UITZETTEN
   if (body.actie === "toggle_item") {
     const { leerling_id, item_id } = body;
 
@@ -311,9 +353,7 @@ export async function POST(req: NextRequest) {
     const actieve: string[] = Array.isArray(leerling.actieve_items)
       ? leerling.actieve_items
       : [];
-    const nieuweActieve = actieve.includes(item_id)
-      ? actieve.filter((id) => id !== item_id)
-      : [...actieve, item_id];
+    const nieuweActieve = berekenNieuweActieveItems(actieve, item_id, false);
 
     const { data: bijgewerkt, error: errUpd } = await supabase
       .from("leerlingen")
