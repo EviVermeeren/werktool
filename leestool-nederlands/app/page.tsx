@@ -1000,27 +1000,9 @@ export default function LeesToolPage() {
                 </span>
               </div>
 
-              <div className="relative overflow-hidden bg-[#FAF6EE] border-l-4 border-sky-500 p-5 sm:p-6 rounded-r-2xl space-y-4 leading-relaxed text-base sm:text-[17px] text-stone-800">
-                {/* Subtiel watermerk met leerlingnaam en klas */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none select-none absolute inset-0 flex flex-col justify-around items-center opacity-[0.06] -rotate-12 overflow-hidden"
-                >
-                  {Array.from({ length: 5 }).map((_, i) => (
-                    <span
-                      key={i}
-                      className="whitespace-nowrap text-lg font-extrabold tracking-widest uppercase text-stone-900"
-                    >
-                      {leerling.volledige_naam} • {leerling.klas} •{" "}
-                      {leerling.volledige_naam} • {leerling.klas}
-                    </span>
-                  ))}
-                </div>
-
+              <div className="bg-[#FAF6EE] border-l-4 border-sky-500 p-5 sm:p-6 rounded-r-2xl space-y-4 leading-relaxed text-base sm:text-[17px] text-stone-800">
                 {alineaLijst.map((alinea, idx) => (
-                  <p key={idx} className="relative z-10">
-                    {alinea}
-                  </p>
+                  <p key={idx}>{alinea}</p>
                 ))}
               </div>
             </section>
