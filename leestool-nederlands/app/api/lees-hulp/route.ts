@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+const MODELLEN = ["gemini-3.8-flash", "gemini-3.8-flash-lite"];
+
 export async function POST(req: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -42,52 +44,66 @@ STRIKTE REGELS:
 4. Schrijf altijd in correct, toegankelijk Nederlands en houd je uitleg kort en overzichtelijk (maximaal 3 à 4 zinnen).
 `.trim();
 
-  try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systeemInstructie }],
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: vraag.trim() }],
+  let laatsteStatus = 502;
+  let laatsteFout =
+    "De AI-assistent is even overbelast. Probeer het over enkele seconden opnieuw.";
+
+  for (const model of MODELLEN) {
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(15000),
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systeemInstructie }],
             },
-          ],
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 800,
-          },
-        }),
-      },
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error("Gemini API fout:", data);
-      const detail =
-        data?.error?.message || "Onbekende fout bij Google Gemini.";
-      return NextResponse.json(
-        { error: `AI-fout (${response.status}): ${detail}` },
-        { status: 502 },
+            contents: [
+              {
+                role: "user",
+                parts: [{ text: vraag.trim() }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.4,
+              maxOutputTokens: 800,
+            },
+          }),
+        },
       );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        const antwoord =
+          data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
+          "Ik kon hier even geen uitleg bij vinden. Probeer je vraag anders te formuleren.";
+
+        return NextResponse.json({ antwoord });
+      }
+
+      laatsteStatus = response.status;
+      laatsteFout = data?.error?.message || laatsteFout;
+      console.warn(`Model ${model} gaf fout ${response.status}:`, laatsteFout);
+
+      if (response.status === 503 || response.status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+    } catch (err) {
+      console.warn(`Time-out of netwerkfout bij model ${model}:`, err);
     }
-
-    const antwoord =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-      "Ik kon hier even geen uitleg bij vinden. Probeer je vraag anders te formuleren.";
-
-    return NextResponse.json({ antwoord });
-  } catch (err) {
-    console.error("Netwerkfout lees-hulp:", err);
-    return NextResponse.json(
-      { error: "Kon geen verbinding maken met de AI-server." },
-      { status: 500 },
-    );
   }
+
+  const gebruiksvriendelijkeMelding =
+    laatsteStatus === 503 || laatsteStatus === 429
+      ? "Het is even erg druk op de AI-server. Klik nog eens op Stuur om het opnieuw te proberen."
+      : `AI-fout (${laatsteStatus}): ${laatsteFout}`;
+
+  return NextResponse.json(
+    { error: gebruiksvriendelijkeMelding },
+    { status: 502 },
+  );
 }
