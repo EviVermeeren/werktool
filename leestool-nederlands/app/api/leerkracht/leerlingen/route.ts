@@ -10,6 +10,18 @@ function getAdminClient() {
   );
 }
 
+async function isBeheerder(
+  supabase: ReturnType<typeof getAdminClient>,
+  leerkrachtId: string,
+): Promise<boolean> {
+  const { data } = await supabase
+    .from("leerkrachten")
+    .select("is_admin")
+    .eq("id", leerkrachtId)
+    .single();
+  return Boolean(data?.is_admin);
+}
+
 function maakGebruikersnaam(naam: string): string {
   return naam
     .trim()
@@ -69,7 +81,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ mijnLeerlingen, overigeLeerlingen });
 }
 
-// POST: Bulk-import, nieuw leerlingaccount aanmaken OF bestaande klas/leerling koppelen
+// POST: Bestaande klas koppelen (alle leerkrachten) OF accounts aanmaken/importeren (enkel beheerder)
 export async function POST(req: NextRequest) {
   const leerkrachtId = verifieerLeerkrachtToken(
     req.headers.get("x-leerkracht-token"),
@@ -84,7 +96,80 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
   const supabase = getAdminClient();
 
-  // Optie 0: CSV / Excel bulk-import (voor hele klassen of heel de school)
+  // Optie 1: Bestaande klasgroep in één keer koppelen (toegestaan voor alle collega's)
+  if (body.actie === "koppel_klas") {
+    const klas = body.klas?.trim();
+    if (!klas) {
+      return NextResponse.json(
+        { error: "Kies een geldige klas." },
+        { status: 400 },
+      );
+    }
+
+    const { data: klasLeerlingen, error: errK } = await supabase
+      .from("leerlingen")
+      .select("id")
+      .eq("klas", klas);
+
+    if (errK || !klasLeerlingen || klasLeerlingen.length === 0) {
+      return NextResponse.json(
+        { error: "Geen leerlingen gevonden in die klas." },
+        { status: 404 },
+      );
+    }
+
+    const { error: errUpsert } = await supabase
+      .from("leerkracht_leerlingen")
+      .upsert(
+        klasLeerlingen.map((ll) => ({
+          leerkracht_id: leerkrachtId,
+          leerling_id: ll.id,
+        })),
+      );
+
+    if (errUpsert) {
+      return NextResponse.json({ error: errUpsert.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true, aantal: klasLeerlingen.length });
+  }
+
+  // Optie 2: Eén bestaande leerling koppelen (toegestaan voor alle collega's)
+  if (body.actie === "koppel_leerling") {
+    const { leerling_id } = body;
+    if (!leerling_id) {
+      return NextResponse.json(
+        { error: "Geen leerling gekozen." },
+        { status: 400 },
+      );
+    }
+
+    const { error } = await supabase.from("leerkracht_leerlingen").upsert([
+      {
+        leerkracht_id: leerkrachtId,
+        leerling_id,
+      },
+    ]);
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true });
+  }
+
+  // Vanaf hier: ENKEL VOOR SUPERACCOUNT (BEHEERDER)
+  if (!(await isBeheerder(supabase, leerkrachtId))) {
+    return NextResponse.json(
+      {
+        error:
+          "Enkel het beheerdersaccount mag nieuwe leerlingaccounts aanmaken of importeren.",
+      },
+      { status: 403 },
+    );
+  }
+
+  // Optie 3: CSV / Excel bulk-import
   if (body.actie === "bulk_import") {
     const invoerLijst: BulkLeerlingInput[] = Array.isArray(body.leerlingen)
       ? body.leerlingen
@@ -96,7 +181,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Haal alle bestaande gebruikersnamen op om dubbels te voorkomen
     const { data: bestaandeLeerlingen, error: errFetch } = await supabase
       .from("leerlingen")
       .select("id, gebruikersnaam, volledige_naam, klas");
@@ -134,7 +218,6 @@ export async function POST(req: NextRequest) {
 
       const bestaande = bestaandeMap.get(gebruikersnaam);
       if (bestaande) {
-        // Leerling bestaat al op school: geen dubbel account maken, enkel koppelen (en klas updaten indien gewijzigd)
         teKoppelenIds.add(bestaande.id);
         if (bestaande.klas !== klas) {
           await supabase
@@ -145,7 +228,6 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Als twee nieuwe leerlingen in dezelfde import exact dezelfde naam hebben, voeg klas toe
       if (nieuweGebruikersnamenInBatch.has(gebruikersnaam)) {
         gebruikersnaam = `${gebruikersnaam}.${klas.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
       }
@@ -195,69 +277,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Optie 1: Bestaande klasgroep in één keer koppelen
-  if (body.actie === "koppel_klas") {
-    const klas = body.klas?.trim();
-    if (!klas) {
-      return NextResponse.json(
-        { error: "Kies een geldige klas." },
-        { status: 400 },
-      );
-    }
-
-    const { data: klasLeerlingen, error: errK } = await supabase
-      .from("leerlingen")
-      .select("id")
-      .eq("klas", klas);
-
-    if (errK || !klasLeerlingen || klasLeerlingen.length === 0) {
-      return NextResponse.json(
-        { error: "Geen leerlingen gevonden in die klas." },
-        { status: 404 },
-      );
-    }
-
-    const { error: errUpsert } = await supabase
-      .from("leerkracht_leerlingen")
-      .upsert(
-        klasLeerlingen.map((ll) => ({
-          leerkracht_id: leerkrachtId,
-          leerling_id: ll.id,
-        })),
-      );
-
-    if (errUpsert) {
-      return NextResponse.json({ error: errUpsert.message }, { status: 500 });
-    }
-
-    return NextResponse.json({ success: true, aantal: klasLeerlingen.length });
-  }
-
-  // Optie 2: Eén bestaande leerling koppelen
-  if (body.actie === "koppel_leerling") {
-    const { leerling_id } = body;
-    if (!leerling_id) {
-      return NextResponse.json(
-        { error: "Geen leerling gekozen." },
-        { status: 400 },
-      );
-    }
-
-    const { error } = await supabase.from("leerkracht_leerlingen").upsert([
-      {
-        leerkracht_id: leerkrachtId,
-        leerling_id,
-      },
-    ]);
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    return NextResponse.json({ success: true });
-  }
-
-  // Optie 3: Nieuw leerlingaccount aanmaken en meteen koppelen
+  // Optie 4: Eén nieuw leerlingaccount aanmaken
   const { volledige_naam, gebruikersnaam, klas, wachtwoord } = body;
 
   if (
@@ -285,10 +305,7 @@ export async function POST(req: NextRequest) {
   if (error || !nieuweLeerling) {
     if (error?.code === "23505") {
       return NextResponse.json(
-        {
-          error:
-            'Deze gebruikersnaam bestaat al op school. Koppel deze leerling hieronder via "Bestaande klas of leerling koppelen".',
-        },
+        { error: "Deze gebruikersnaam bestaat al op school." },
         { status: 409 },
       );
     }
@@ -308,7 +325,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ success: true });
 }
 
-// PUT: Wachtwoord van een gekoppelde leerling wijzigen
+// PUT: Wachtwoord van een leerling wijzigen (enkel beheerder)
 export async function PUT(req: NextRequest) {
   const leerkrachtId = verifieerLeerkrachtToken(
     req.headers.get("x-leerkracht-token"),
@@ -320,6 +337,14 @@ export async function PUT(req: NextRequest) {
     );
   }
 
+  const supabase = getAdminClient();
+  if (!(await isBeheerder(supabase, leerkrachtId))) {
+    return NextResponse.json(
+      { error: "Enkel het beheerdersaccount mag wachtwoorden wijzigen." },
+      { status: 403 },
+    );
+  }
+
   const { id, nieuw_wachtwoord } = await req.json();
   if (!id || !nieuw_wachtwoord?.trim()) {
     return NextResponse.json(
@@ -328,7 +353,6 @@ export async function PUT(req: NextRequest) {
     );
   }
 
-  const supabase = getAdminClient();
   const { error } = await supabase
     .from("leerlingen")
     .update({ wachtwoord_hash: hashWachtwoord(nieuw_wachtwoord.trim()) })
@@ -341,7 +365,7 @@ export async function PUT(req: NextRequest) {
   return NextResponse.json({ success: true });
 }
 
-// DELETE: Leerling ontkoppelen van deze leerkracht
+// DELETE: Leerling ontkoppelen van deze leerkracht OF definitief verwijderen (enkel beheerder)
 export async function DELETE(req: NextRequest) {
   const leerkrachtId = verifieerLeerkrachtToken(
     req.headers.get("x-leerkracht-token"),
@@ -354,6 +378,7 @@ export async function DELETE(req: NextRequest) {
   }
 
   const id = req.nextUrl.searchParams.get("id");
+  const definitief = req.nextUrl.searchParams.get("definitief") === "true";
   if (!id) {
     return NextResponse.json(
       { error: "Geen leerling-ID opgegeven." },
@@ -363,6 +388,25 @@ export async function DELETE(req: NextRequest) {
 
   const supabase = getAdminClient();
 
+  if (definitief) {
+    if (!(await isBeheerder(supabase, leerkrachtId))) {
+      return NextResponse.json(
+        {
+          error:
+            "Enkel het beheerdersaccount mag leerlingaccounts definitief verwijderen.",
+        },
+        { status: 403 },
+      );
+    }
+
+    const { error } = await supabase.from("leerlingen").delete().eq("id", id);
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ success: true });
+  }
+
+  // Normaal ontkoppelen: haal de leerling enkel weg uit de groep van deze leerkracht
   const { error } = await supabase
     .from("leerkracht_leerlingen")
     .delete()
@@ -371,15 +415,6 @@ export async function DELETE(req: NextRequest) {
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  const { count } = await supabase
-    .from("leerkracht_leerlingen")
-    .select("leerling_id", { count: "exact", head: true })
-    .eq("leerling_id", id);
-
-  if ((count ?? 0) === 0) {
-    await supabase.from("leerlingen").delete().eq("id", id);
   }
 
   return NextResponse.json({ success: true });

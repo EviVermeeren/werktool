@@ -8,6 +8,7 @@ interface LeerkrachtProfiel {
   gebruikersnaam: string;
   volledige_naam: string;
   vakken: string[];
+  is_admin?: boolean;
 }
 
 interface NieuweVraag {
@@ -195,7 +196,6 @@ export default function LeerkrachtPage() {
   const [llOpslaanLaden, setLlOpslaanLaden] = useState(false);
   const [llJaarFilter, setLlJaarFilter] = useState("Alle jaren");
   const [llKlasFilter, setLlKlasFilter] = useState("Alle");
-  const [teKoppelenKlas, setTeKoppelenKlas] = useState("");
   const [teKoppelenLeerlingId, setTeKoppelenLeerlingId] = useState("");
   const [csvTekst, setCsvTekst] = useState("");
   const [bulkVoortgang, setBulkVoortgang] = useState("");
@@ -214,6 +214,7 @@ export default function LeerkrachtPage() {
               : parsed.leerkracht.vak
                 ? [parsed.leerkracht.vak]
                 : [],
+            is_admin: Boolean(parsed.leerkracht.is_admin),
           };
           setToken(parsed.token);
           setProfiel(genormaliseerdProfiel);
@@ -458,7 +459,6 @@ export default function LeerkrachtPage() {
       if (prev.includes(jaarCode)) {
         return prev.filter((item) => item !== jaarCode);
       }
-      // Verwijder losse klassen van dit jaar als het volledige jaar wordt gekozen
       const zonderLosseKlassenVanJaar = prev.filter(
         (item) =>
           !(
@@ -473,7 +473,6 @@ export default function LeerkrachtPage() {
     const klasCode = `klas:${klas}`;
     const jaarVanKlas = haalJaarUitKlas(klas);
     setDoelgroepen((prev) => {
-      // Als "heel jaar" actief stond, vervang dat door enkel deze aangeklikte klas
       const zonderHeelJaar = jaarVanKlas
         ? prev.filter((item) => item !== `jaar:${jaarVanKlas}`)
         : prev;
@@ -535,7 +534,6 @@ export default function LeerkrachtPage() {
     const bestaandeDg = Array.isArray(o.doelgroepen) ? o.doelgroepen : [];
     setDoelgroepen(bestaandeDg);
 
-    // Open meteen het eerste relevante jaar zodat de leerkracht de klassen ziet
     const eersteDoelgroep = bestaandeDg[0];
     if (eersteDoelgroep?.startsWith("jaar:")) {
       setActiefDoelgroepJaar(eersteDoelgroep.slice(5));
@@ -856,38 +854,6 @@ export default function LeerkrachtPage() {
     await laadGegevens(token);
   }
 
-  async function handleKoppelKlas() {
-    if (!teKoppelenKlas) return;
-    setLlMelding(null);
-    setLlOpslaanLaden(true);
-
-    const res = await fetch("/api/leerkracht/leerlingen", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-leerkracht-token": token,
-      },
-      body: JSON.stringify({
-        actie: "koppel_klas",
-        klas: teKoppelenKlas,
-      }),
-    });
-
-    const data = await res.json();
-    setLlOpslaanLaden(false);
-
-    if (res.ok) {
-      setLlMelding({
-        type: "ok",
-        tekst: `Klas ${teKoppelenKlas} (${data.aantal} leerlingen) is aan jou gekoppeld!`,
-      });
-      setTeKoppelenKlas("");
-      await laadGegevens(token);
-    } else {
-      setLlMelding({ type: "fout", tekst: data.error || "Koppelen mislukt." });
-    }
-  }
-
   async function verwerkCsvLijst(ruweTekst: string) {
     setLlMelding(null);
     setBulkVoortgang("");
@@ -905,13 +871,11 @@ export default function LeerkrachtPage() {
     }[] = [];
 
     for (const regel of regels) {
-      // Ondersteunt puntkomma (;), komma (,) en tabs (rechtstreeks plakken vanuit Excel/Smartschool)
       const kolommen = regel
         .split(/[;\t,]/)
         .map((k) => k.trim().replace(/^"|"$/g, ""));
       if (kolommen.length < 3) continue;
 
-      // Sla eventuele koprij over
       const eersteKolom = kolommen[0].toLowerCase();
       if (
         eersteKolom === "naam" ||
@@ -922,7 +886,6 @@ export default function LeerkrachtPage() {
       }
 
       if (kolommen.length >= 4) {
-        // Formaat: Volledige naam ; Gebruikersnaam ; Klas ; Wachtwoord
         teImporteren.push({
           volledige_naam: kolommen[0],
           gebruikersnaam: kolommen[1],
@@ -930,7 +893,6 @@ export default function LeerkrachtPage() {
           wachtwoord: kolommen[3],
         });
       } else {
-        // Formaat: Volledige naam ; Klas ; Wachtwoord (gebruikersnaam wordt automatisch gemaakt)
         teImporteren.push({
           volledige_naam: kolommen[0],
           klas: kolommen[1],
@@ -1059,7 +1021,7 @@ export default function LeerkrachtPage() {
   async function handleOntkoppelLeerling(ll: LeerlingItem) {
     if (
       !confirm(
-        `Wil je ${ll.volledige_naam} ontkoppelen van jouw groep? (Als deze leerling bij geen enkele andere leerkracht zit, wordt het account ook verwijderd.)`,
+        `Wil je ${ll.volledige_naam} ontkoppelen van jouw groep? (Het schoolaccount van de leerling blijft gewoon bestaan.)`,
       )
     ) {
       return;
@@ -1075,6 +1037,28 @@ export default function LeerkrachtPage() {
     }
   }
 
+  async function handleDefinitiefVerwijderLeerling(ll: LeerlingItem) {
+    if (
+      !confirm(
+        `OPGELET: Wil je het volledige schoolaccount van ${ll.volledige_naam} (${ll.klas}) definitief verwijderen voor alle leerkrachten?`,
+      )
+    ) {
+      return;
+    }
+
+    const res = await fetch(
+      `/api/leerkracht/leerlingen?id=${ll.id}&definitief=true`,
+      {
+        method: "DELETE",
+        headers: { "x-leerkracht-token": token },
+      },
+    );
+
+    if (res.ok) {
+      await laadGegevens(token);
+    }
+  }
+
   function openResultaatDetail(r: ResultaatItem) {
     setGeselecteerdResultaat(r);
     setToonTekstInDetail(false);
@@ -1082,7 +1066,6 @@ export default function LeerkrachtPage() {
 
   const aantalWoorden = tekst.trim() ? tekst.trim().split(/\s+/).length : 0;
 
-  // Alle bekende klassen (uit leerlingen + evt. al ingestelde doelgroepen)
   const klassenUitDoelgroepen = oefeningen.flatMap((o) =>
     (o.doelgroepen || [])
       .filter((d) => d.startsWith("klas:"))
@@ -1096,7 +1079,6 @@ export default function LeerkrachtPage() {
     ]),
   ).sort();
 
-  // Jaren 1 t.e.m. 6 + eventuele extra jaren zoals 8 (bij 8A1)
   const bekendeJaren = Array.from(
     new Set([
       ...STANDAARD_JAREN,
@@ -1111,7 +1093,6 @@ export default function LeerkrachtPage() {
     ]),
   ).sort((a, b) => Number(a) - Number(b));
 
-  // Klassen die bij het aangeklikte jaar in het formulier horen
   const klassenVoorActiefJaar = actiefDoelgroepJaar
     ? Array.from(
         new Set([
@@ -1139,7 +1120,6 @@ export default function LeerkrachtPage() {
     ),
   ];
 
-  // Klassenlijst voor de filter in Tab 2 (past zich aan aan gekozenJaarFilter)
   const klassenVoorBeheerFilter = [
     "Alle",
     ...Array.from(
@@ -1194,7 +1174,6 @@ export default function LeerkrachtPage() {
     return matchVak && matchJaar && matchKlas && matchNaam;
   });
 
-  // Klassenlijst voor de filter in Tab 3 (past zich aan aan llJaarFilter)
   const leerlingKlassen = [
     "Alle",
     ...bekendeKlassen.filter(
@@ -1408,9 +1387,16 @@ export default function LeerkrachtPage() {
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-bold">
-                Welkom, {profiel.volledige_naam}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-bold">
+                  Welkom, {profiel.volledige_naam}
+                </h1>
+                {profiel.is_admin && (
+                  <span className="text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 rounded-full">
+                    👑 Beheerder
+                  </span>
+                )}
+              </div>
               <div className="flex flex-wrap items-center gap-1.5 mt-2">
                 {profiel.vakken.map((v) => (
                   <span
@@ -1615,7 +1601,7 @@ export default function LeerkrachtPage() {
               </div>
             </div>
 
-            {/* DOELGROEP KIEZEN: KLIK OP JAAR (1-6 + EXTRA) EN DAARNA OP BIJHORENDE KLASSEN */}
+            {/* DOELGROEP KIEZEN */}
             <div className="p-4 sm:p-5 bg-sky-50/70 border border-sky-200 rounded-xl space-y-4">
               <div>
                 <label className="block text-sm font-bold text-sky-950">
@@ -1627,7 +1613,6 @@ export default function LeerkrachtPage() {
                 </p>
               </div>
 
-              {/* Rij 1: Alle leerlingen + Jaar-knoppen */}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -1679,7 +1664,6 @@ export default function LeerkrachtPage() {
                 })}
               </div>
 
-              {/* Rij 2: Klassen van het aangeklikte leerjaar */}
               {actiefDoelgroepJaar && (
                 <div className="p-3.5 bg-white rounded-xl border border-indigo-200 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1696,7 +1680,6 @@ export default function LeerkrachtPage() {
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    {/* Knop voor heel het jaar */}
                     <button
                       type="button"
                       onClick={() => toggleHeelJaar(actiefDoelgroepJaar)}
@@ -1712,7 +1695,6 @@ export default function LeerkrachtPage() {
                       Heel {formatteerJaarLabel(actiefDoelgroepJaar)}
                     </button>
 
-                    {/* Losse klassen die bij dit jaar horen */}
                     {klassenVoorActiefJaar.map((k) => {
                       const klasActief =
                         doelgroepen.includes(`klas:${k}`) ||
@@ -1735,7 +1717,6 @@ export default function LeerkrachtPage() {
                     })}
                   </div>
 
-                  {/* Extra klas toevoegen binnen dit leerjaar */}
                   <div className="flex gap-2 max-w-xs pt-1">
                     <input
                       type="text"
@@ -1761,7 +1742,6 @@ export default function LeerkrachtPage() {
                 </div>
               )}
 
-              {/* Overzicht van gekozen groepen als klikbare chips */}
               {doelgroepen.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <span className="text-xs font-semibold text-sky-900 mr-1">
@@ -2106,7 +2086,6 @@ export default function LeerkrachtPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                          {/* Snel vak wijzigen */}
                           <select
                             value={o.vak || ""}
                             onChange={(e) =>
@@ -2129,7 +2108,6 @@ export default function LeerkrachtPage() {
                             ))}
                           </select>
 
-                          {/* Snel leerjaar of klas wijzigen */}
                           <select
                             value={huidigeSnelSelectie}
                             onChange={(e) => {
@@ -2327,17 +2305,16 @@ export default function LeerkrachtPage() {
         {/* TAB 3: MIJN LEERLINGEN & GROEPEN */}
         {actieveTab === "leerlingen" && (
           <div className="space-y-8">
-            {/* 1. Bestaande schoolklassen in 1 klik koppelen (voor alle 90 collega's) */}
+            {/* 1. Bestaande schoolklassen in 1 klik koppelen (zichtbaar voor ALLE leerkrachten) */}
             {overigeLeerlingen.length > 0 && (
               <div className="bg-indigo-50/70 p-6 rounded-2xl border border-indigo-200 space-y-4">
                 <div>
                   <h2 className="text-lg font-bold text-indigo-950">
-                    1. Schoolklassen aan jouw vakken koppelen (1 klik)
+                    Schoolklassen aan jouw vakken koppelen (1 klik)
                   </h2>
                   <p className="text-xs text-indigo-800">
-                    Deze klassen staan al in de schoollijst. Klik op een klas om
-                    alle leerlingen van die klas meteen aan jouw dashboard te
-                    koppelen (zonder dubbele accounts).
+                    Klik op een klas om alle leerlingen van die klas meteen aan
+                    jouw dashboard te koppelen.
                   </p>
                 </div>
 
@@ -2411,148 +2388,164 @@ export default function LeerkrachtPage() {
               </div>
             )}
 
-            {/* 2. Hele klas of schoollijst importeren via Excel / CSV */}
-            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-bold">
-                    2. Hele klas of schoollijst importeren (Excel / CSV)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Kopieer kolommen uit Excel/Smartschool of upload een
-                    CSV-bestand met per regel:{" "}
-                    <code className="bg-slate-100 px-1.5 py-0.5 rounded">
-                      Volledige naam ; Klas ; Wachtwoord
-                    </code>
+            {/* 2. ENKEL VOOR SUPERACCOUNT: Hele klas of schoollijst importeren via Excel / CSV */}
+            {profiel.is_admin && (
+              <div className="bg-amber-50/50 p-6 rounded-2xl shadow-sm border border-amber-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-[11px] font-bold uppercase tracking-wider bg-amber-200 text-amber-950 px-2 py-0.5 rounded-full">
+                        👑 Beheerder
+                      </span>
+                      <h2 className="text-lg font-bold">
+                        Hele klas of schoollijst importeren (Excel / CSV)
+                      </h2>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Kopieer kolommen uit Excel/Smartschool of upload een
+                      CSV-bestand met per regel:{" "}
+                      <code className="bg-white border border-amber-200 px-1.5 py-0.5 rounded">
+                        Volledige naam ; Klas ; Wachtwoord
+                      </code>
+                    </p>
+                  </div>
+
+                  <label className="inline-block bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-semibold px-3.5 py-2 rounded-lg cursor-pointer self-start">
+                    📂 Kies .csv bestand
+                    <input
+                      type="file"
+                      accept=".csv,.txt"
+                      onChange={handleCsvBestandUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <textarea
+                  rows={5}
+                  value={csvTekst}
+                  onChange={(e) => setCsvTekst(e.target.value)}
+                  placeholder={`Lotte Peeters ; 2A1 ; Lezen2026\nMilan Janssens ; 2A1 ; Lezen2026\nNoor El Idrissi ; 8A1 ; Lezen2026`}
+                  className="w-full p-3 bg-white border border-amber-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+
+                {bulkVoortgang && (
+                  <p className="text-xs font-bold text-indigo-700">
+                    {bulkVoortgang}
                   </p>
-                </div>
+                )}
 
-                <label className="inline-block bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-lg cursor-pointer self-start">
-                  📂 Kies .csv bestand
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    onChange={handleCsvBestandUpload}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              <textarea
-                rows={5}
-                value={csvTekst}
-                onChange={(e) => setCsvTekst(e.target.value)}
-                placeholder={`Lotte Peeters ; 2A1 ; Lezen2026\nMilan Janssens ; 2A1 ; Lezen2026\nNoor El Idrissi ; 8A1 ; Lezen2026`}
-                className="w-full p-3 border border-slate-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-
-              {bulkVoortgang && (
-                <p className="text-xs font-bold text-indigo-700">
-                  {bulkVoortgang}
-                </p>
-              )}
-
-              <button
-                type="button"
-                disabled={!csvTekst.trim() || llOpslaanLaden}
-                onClick={() => verwerkCsvLijst(csvTekst)}
-                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2.5 rounded-lg transition cursor-pointer"
-              >
-                {llOpslaanLaden
-                  ? "Bezig met importeren..."
-                  : "Importeer & koppel leerlingen"}
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleLeerlingAanmaken}
-              className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4"
-            >
-              <h2 className="text-lg font-bold">
-                Nieuw leerlingaccount aanmaken
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-semibold mb-1">
-                    Volledige naam
-                  </label>
-                  <input
-                    type="text"
-                    value={llNaam}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setLlNaam(val);
-                      setLlGebruikersnaam(maakGebruikersnaamSuggestie(val));
-                    }}
-                    placeholder="bv. Lotte Peeters"
-                    className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold mb-1">
-                    Gebruikersnaam (login)
-                  </label>
-                  <input
-                    type="text"
-                    value={llGebruikersnaam}
-                    onChange={(e) => setLlGebruikersnaam(e.target.value)}
-                    placeholder="bv. lotte.peeters"
-                    className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold mb-1">
-                    Klas
-                  </label>
-                  <input
-                    type="text"
-                    value={llKlas}
-                    onChange={(e) => setLlKlas(e.target.value)}
-                    placeholder="bv. 8A1"
-                    className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold mb-1">
-                    Wachtwoord
-                  </label>
-                  <input
-                    type="text"
-                    value={llWachtwoord}
-                    onChange={(e) => setLlWachtwoord(e.target.value)}
-                    placeholder="bv. Lezen2026"
-                    className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-
-              {llMelding && (
-                <div
-                  className={`p-3 rounded-xl text-sm font-medium ${
-                    llMelding.type === "ok"
-                      ? "bg-green-50 text-green-800 border border-green-200"
-                      : "bg-red-50 text-red-800 border border-red-200"
-                  }`}
+                <button
+                  type="button"
+                  disabled={!csvTekst.trim() || llOpslaanLaden}
+                  onClick={() => verwerkCsvLijst(csvTekst)}
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2.5 rounded-lg transition cursor-pointer"
                 >
-                  {llMelding.tekst}
-                </div>
-              )}
+                  {llOpslaanLaden
+                    ? "Bezig met importeren..."
+                    : "Importeer & koppel leerlingen"}
+                </button>
+              </div>
+            )}
 
-              <button
-                type="submit"
-                disabled={llOpslaanLaden}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 rounded-lg transition cursor-pointer"
+            {/* 3. ENKEL VOOR SUPERACCOUNT: Eén nieuw leerlingaccount aanmaken */}
+            {profiel.is_admin && (
+              <form
+                onSubmit={handleLeerlingAanmaken}
+                className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4"
               >
-                {llOpslaanLaden
-                  ? "Aanmaken..."
-                  : "+ Account aanmaken & koppelen"}
-              </button>
-            </form>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider bg-amber-200 text-amber-950 px-2 py-0.5 rounded-full">
+                    👑 Beheerder
+                  </span>
+                  <h2 className="text-lg font-bold">
+                    Nieuw leerlingaccount aanmaken
+                  </h2>
+                </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-semibold mb-1">
+                      Volledige naam
+                    </label>
+                    <input
+                      type="text"
+                      value={llNaam}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setLlNaam(val);
+                        setLlGebruikersnaam(maakGebruikersnaamSuggestie(val));
+                      }}
+                      placeholder="bv. Lotte Peeters"
+                      className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold mb-1">
+                      Gebruikersnaam (login)
+                    </label>
+                    <input
+                      type="text"
+                      value={llGebruikersnaam}
+                      onChange={(e) => setLlGebruikersnaam(e.target.value)}
+                      placeholder="bv. lotte.peeters"
+                      className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold mb-1">
+                      Klas
+                    </label>
+                    <input
+                      type="text"
+                      value={llKlas}
+                      onChange={(e) => setLlKlas(e.target.value)}
+                      placeholder="bv. 8A1"
+                      className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold mb-1">
+                      Wachtwoord
+                    </label>
+                    <input
+                      type="text"
+                      value={llWachtwoord}
+                      onChange={(e) => setLlWachtwoord(e.target.value)}
+                      placeholder="bv. Lezen2026"
+                      className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={llOpslaanLaden}
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 rounded-lg transition cursor-pointer"
+                >
+                  {llOpslaanLaden
+                    ? "Aanmaken..."
+                    : "+ Account aanmaken & koppelen"}
+                </button>
+              </form>
+            )}
+
+            {llMelding && (
+              <div
+                className={`p-3.5 rounded-xl text-sm font-medium ${
+                  llMelding.type === "ok"
+                    ? "bg-green-50 text-green-800 border border-green-200"
+                    : "bg-red-50 text-red-800 border border-red-200"
+                }`}
+              >
+                {llMelding.tekst}
+              </div>
+            )}
+
+            {/* Overzicht gekoppelde leerlingen */}
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                 <h2 className="text-lg font-bold">
@@ -2616,19 +2609,31 @@ export default function LeerkrachtPage() {
                             </code>
                           </td>
                           <td className="py-2.5 pr-4">{ll.klas}</td>
-                          <td className="py-2.5 text-right space-x-2">
-                            <button
-                              onClick={() => handleWachtwoordReset(ll)}
-                              className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg cursor-pointer"
-                            >
-                              Wachtwoord
-                            </button>
+                          <td className="py-2.5 text-right whitespace-nowrap space-x-2">
+                            {profiel.is_admin && (
+                              <button
+                                onClick={() => handleWachtwoordReset(ll)}
+                                className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg cursor-pointer"
+                              >
+                                Wachtwoord
+                              </button>
+                            )}
                             <button
                               onClick={() => handleOntkoppelLeerling(ll)}
-                              className="text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                              className="text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg cursor-pointer"
                             >
                               Ontkoppelen
                             </button>
+                            {profiel.is_admin && (
+                              <button
+                                onClick={() =>
+                                  handleDefinitiefVerwijderLeerling(ll)
+                                }
+                                className="text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded-lg cursor-pointer"
+                              >
+                                Verwijderen
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}

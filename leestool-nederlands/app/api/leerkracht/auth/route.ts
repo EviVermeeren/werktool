@@ -61,6 +61,7 @@ export async function POST(req: NextRequest) {
         gebruikersnaam: leerkracht.gebruikersnaam,
         volledige_naam: leerkracht.volledige_naam,
         vakken: vakkenLijst,
+        is_admin: Boolean(leerkracht.is_admin),
       },
     });
   }
@@ -111,6 +112,8 @@ export async function POST(req: NextRequest) {
       .from("leerkrachten")
       .select("id", { count: "exact", head: true });
 
+    const isEersteAccount = (aantalBestaande ?? 0) === 0;
+
     const { data: nieuwAccount, error } = await supabase
       .from("leerkrachten")
       .insert([
@@ -120,6 +123,7 @@ export async function POST(req: NextRequest) {
           vak: vakkenLijst[0],
           vakken: vakkenLijst,
           wachtwoord_hash: hashWachtwoord(wachtwoord.trim()),
+          is_admin: isEersteAccount,
         },
       ])
       .select()
@@ -138,7 +142,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if ((aantalBestaande ?? 0) === 0) {
+    if (isEersteAccount) {
       await supabase
         .from("oefeningen")
         .update({ leerkracht_id: nieuwAccount.id, vak: vakkenLijst[0] })
@@ -164,6 +168,7 @@ export async function POST(req: NextRequest) {
         gebruikersnaam: nieuwAccount.gebruikersnaam,
         volledige_naam: nieuwAccount.volledige_naam,
         vakken: vakkenLijst,
+        is_admin: Boolean(nieuwAccount.is_admin),
       },
     });
   }

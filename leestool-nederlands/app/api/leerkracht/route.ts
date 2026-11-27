@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
   ] = await Promise.all([
     supabase
       .from("leerkrachten")
-      .select("id, gebruikersnaam, volledige_naam, vak, vakken")
+      .select("id, gebruikersnaam, volledige_naam, vak, vakken, is_admin")
       .eq("id", leerkrachtId)
       .single(),
     supabase
@@ -81,6 +81,7 @@ export async function GET(req: NextRequest) {
           gebruikersnaam: leerkracht.gebruikersnaam,
           volledige_naam: leerkracht.volledige_naam,
           vakken: vakkenLijst,
+          is_admin: Boolean(leerkracht.is_admin),
         }
       : null,
     oefeningen,
