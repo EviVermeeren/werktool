@@ -11,7 +11,7 @@ function getAdminClient() {
 }
 
 interface VraagPayload {
-  type?: "meerkeuze" | "open";
+  type?: string;
   vraagtekst: string;
   opties?: string[];
   juist_antwoord: string;
@@ -143,16 +143,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const vragenRows = (vragen as VraagPayload[]).map((v) => {
-    const vraagType = v.type === "open" ? "open" : "meerkeuze";
-    return {
-      oefening_id: nieuweOefening.id,
-      type: vraagType,
-      vraagtekst: v.vraagtekst.trim(),
-      opties: vraagType === "open" ? [] : (v.opties || []).map((o) => o.trim()),
-      juist_antwoord: v.juist_antwoord.trim(),
-    };
-  });
+  const vragenRows = (vragen as VraagPayload[]).map((v) => ({
+    oefening_id: nieuweOefening.id, // bij PUT: id
+    type: v.type || "meerkeuze",
+    vraagtekst: v.vraagtekst.trim(),
+    opties: Array.isArray(v.opties)
+      ? v.opties.map((o) => String(o).trim())
+      : [],
+    juist_antwoord: String(v.juist_antwoord || "").trim(),
+  }));
 
   const { error: err2 } = await supabase.from("vragen").insert(vragenRows);
 

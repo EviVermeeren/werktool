@@ -2,6 +2,13 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import {
+  VraagType,
+  VRAAG_TYPE_LABELS,
+  KoppelPaar,
+  GatItem,
+  parseVraagConfig,
+} from "@/utils/vragen";
 
 interface LeerkrachtProfiel {
   id: string;
@@ -12,16 +19,23 @@ interface LeerkrachtProfiel {
 }
 
 interface NieuweVraag {
-  type: "meerkeuze" | "open";
+  type: VraagType;
   vraagtekst: string;
   opties: string[];
   juistIndex: number;
+  juisteIndices: number[];
   openJuistAntwoord: string;
+  paren: KoppelPaar[];
+  volgorde: string[];
+  gatenTekst: string;
+  gaten: GatItem[];
+  juisteAlinea: number;
+  modelAntwoord: string;
 }
 
 interface BestaandeVraag {
   id: string;
-  type?: "meerkeuze" | "open";
+  type?: string;
   vraagtekst: string;
   opties: string[];
   juist_antwoord: string;
@@ -41,11 +55,12 @@ interface BestaandeOefening {
 
 interface AntwoordDetail {
   vraag_id?: string;
-  type?: "meerkeuze" | "open";
+  type?: string;
   vraagtekst: string;
   gekozen_antwoord: string;
   juist_antwoord: string;
   is_juist: boolean;
+  ai_feedback?: string;
 }
 
 interface ResultaatItem {
@@ -76,12 +91,25 @@ interface LeerlingItem {
 
 const STANDAARD_JAREN = ["1", "2", "3", "4", "5", "6"];
 
+const JUIST_FOUT_OPTIES = ["Juist", "Fout", "Staat niet in de tekst"];
+
 const legeVraag = (): NieuweVraag => ({
   type: "meerkeuze",
   vraagtekst: "",
   opties: ["", "", ""],
   juistIndex: 0,
+  juisteIndices: [0],
   openJuistAntwoord: "",
+  paren: [
+    { links: "", rechts: "" },
+    { links: "", rechts: "" },
+    { links: "", rechts: "" },
+  ],
+  volgorde: ["", "", ""],
+  gatenTekst: "",
+  gaten: [{ opties: ["", "", ""], juist: "" }],
+  juisteAlinea: 1,
+  modelAntwoord: "",
 });
 
 function maakGebruikersnaamSuggestie(naam: string): string {
@@ -200,7 +228,6 @@ export default function LeerkrachtPage() {
   const [csvTekst, setCsvTekst] = useState("");
   const [bulkVoortgang, setBulkVoortgang] = useState("");
 
-  // Herstel sessie indien al aangemeld
   useEffect(() => {
     const opgeslagen = localStorage.getItem("leestool_leerkracht");
     if (opgeslagen) {
@@ -452,7 +479,6 @@ export default function LeerkrachtPage() {
     }
   }
 
-  // Doelgroepen per jaar en per klas beheren
   function toggleHeelJaar(jaar: string) {
     const jaarCode = `jaar:${jaar}`;
     setDoelgroepen((prev) => {
@@ -546,29 +572,117 @@ export default function LeerkrachtPage() {
     if (o.vragen && o.vragen.length > 0) {
       setVragen(
         o.vragen.map((v) => {
-          const vraagType = v.type === "open" ? "open" : "meerkeuze";
-          if (vraagType === "open") {
-            return {
-              type: "open",
-              vraagtekst: v.vraagtekst || "",
-              opties: ["", "", ""],
-              juistIndex: 0,
-              openJuistAntwoord: v.juist_antwoord || "",
-            };
-          }
-
+          const basis = legeVraag();
+          const type = (v.type as VraagType) || "meerkeuze";
           const optiesLijst = Array.isArray(v.opties)
             ? v.opties
             : typeof v.opties === "string"
               ? JSON.parse(v.opties)
               : ["", "", ""];
+          const cfg = parseVraagConfig(v.juist_antwoord || "");
+
+          if (type === "open") {
+            return {
+              ...basis,
+              type: "open",
+              vraagtekst: v.vraagtekst || "",
+              openJuistAntwoord: v.juist_antwoord || "",
+            };
+          }
+
+          if (type === "juist_fout") {
+            const idx = JUIST_FOUT_OPTIES.indexOf(v.juist_antwoord);
+            return {
+              ...basis,
+              type: "juist_fout",
+              vraagtekst: v.vraagtekst || "",
+              opties: [...JUIST_FOUT_OPTIES],
+              juistIndex: idx >= 0 ? idx : 0,
+            };
+          }
+
+          if (type === "meerdere") {
+            let juisteTeksten: string[] = [];
+            try {
+              juisteTeksten = JSON.parse(v.juist_antwoord || "[]");
+            } catch {
+              juisteTeksten = [];
+            }
+            const indices = optiesLijst
+              .map((opt: string, idx: number) =>
+                juisteTeksten.includes(opt) ? idx : -1,
+              )
+              .filter((idx: number) => idx >= 0);
+
+            return {
+              ...basis,
+              type: "meerdere",
+              vraagtekst: v.vraagtekst || "",
+              opties: optiesLijst.length >= 2 ? [...optiesLijst] : ["", "", ""],
+              juisteIndices: indices.length > 0 ? indices : [0],
+            };
+          }
+
+          if (type === "koppelen") {
+            return {
+              ...basis,
+              type: "koppelen",
+              vraagtekst: v.vraagtekst || "",
+              paren:
+                cfg.paren && cfg.paren.length >= 2 ? cfg.paren : basis.paren,
+            };
+          }
+
+          if (type === "volgorde") {
+            return {
+              ...basis,
+              type: "volgorde",
+              vraagtekst: v.vraagtekst || "",
+              volgorde:
+                cfg.volgorde && cfg.volgorde.length >= 2
+                  ? cfg.volgorde
+                  : basis.volgorde,
+            };
+          }
+
+          if (type === "gatentekst") {
+            return {
+              ...basis,
+              type: "gatentekst",
+              vraagtekst: v.vraagtekst || "",
+              gatenTekst: cfg.gatenTekst || "",
+              gaten:
+                cfg.gaten && cfg.gaten.length >= 1 ? cfg.gaten : basis.gaten,
+            };
+          }
+
+          if (type === "alinea") {
+            const match = (v.juist_antwoord || "").match(/(\d+)/);
+            return {
+              ...basis,
+              type: "alinea",
+              vraagtekst: v.vraagtekst || "",
+              juisteAlinea: match ? Number(match[1]) : 1,
+            };
+          }
+
+          if (type === "ai_open") {
+            return {
+              ...basis,
+              type: "ai_open",
+              vraagtekst: v.vraagtekst || "",
+              modelAntwoord: cfg.modelAntwoord || v.juist_antwoord || "",
+            };
+          }
+
+          // Standaard meerkeuze
           const idx = optiesLijst.indexOf(v.juist_antwoord);
           return {
+            ...basis,
             type: "meerkeuze",
             vraagtekst: v.vraagtekst || "",
             opties: optiesLijst.length >= 2 ? [...optiesLijst] : ["", "", ""],
             juistIndex: idx >= 0 ? idx : 0,
-            openJuistAntwoord: "",
           };
         }),
       );
@@ -582,23 +696,26 @@ export default function LeerkrachtPage() {
   }
 
   // Vragen-helpers
-  function updateVraagType(vIdx: number, nieuwType: "meerkeuze" | "open") {
+  function updateVraagType(vIdx: number, nieuwType: VraagType) {
     setVragen((prev) =>
-      prev.map((v, i) => (i === vIdx ? { ...v, type: nieuwType } : v)),
+      prev.map((v, i) => {
+        if (i !== vIdx) return v;
+        if (nieuwType === "juist_fout") {
+          return {
+            ...v,
+            type: nieuwType,
+            opties: [...JUIST_FOUT_OPTIES],
+            juistIndex: 0,
+          };
+        }
+        return { ...v, type: nieuwType };
+      }),
     );
   }
 
-  function updateVraagTekst(vIdx: number, waarde: string) {
+  function updateVraag(vIdx: number, patch: Partial<NieuweVraag>) {
     setVragen((prev) =>
-      prev.map((v, i) => (i === vIdx ? { ...v, vraagtekst: waarde } : v)),
-    );
-  }
-
-  function updateOpenAntwoord(vIdx: number, waarde: string) {
-    setVragen((prev) =>
-      prev.map((v, i) =>
-        i === vIdx ? { ...v, openJuistAntwoord: waarde } : v,
-      ),
+      prev.map((v, i) => (i === vIdx ? { ...v, ...patch } : v)),
     );
   }
 
@@ -631,7 +748,28 @@ export default function LeerkrachtPage() {
             : v.juistIndex > oIdx
               ? v.juistIndex - 1
               : v.juistIndex;
-        return { ...v, opties: nieuweOpties, juistIndex: nieuweJuist };
+        const nieuweIndices = v.juisteIndices
+          .filter((idx) => idx !== oIdx)
+          .map((idx) => (idx > oIdx ? idx - 1 : idx));
+        return {
+          ...v,
+          opties: nieuweOpties,
+          juistIndex: nieuweJuist,
+          juisteIndices: nieuweIndices.length > 0 ? nieuweIndices : [0],
+        };
+      }),
+    );
+  }
+
+  function toggleJuisteIndex(vIdx: number, oIdx: number) {
+    setVragen((prev) =>
+      prev.map((v, i) => {
+        if (i !== vIdx) return v;
+        const bestaat = v.juisteIndices.includes(oIdx);
+        const nieuw = bestaat
+          ? v.juisteIndices.filter((idx) => idx !== oIdx)
+          : [...v.juisteIndices, oIdx];
+        return { ...v, juisteIndices: nieuw };
       }),
     );
   }
@@ -644,6 +782,14 @@ export default function LeerkrachtPage() {
     if (vragen.length <= 1) return;
     setVragen((prev) => prev.filter((_, i) => i !== vIdx));
   }
+
+  const aantalAlineasInTekst = Math.max(
+    1,
+    tekst
+      .split(/\n+/)
+      .map((a) => a.trim())
+      .filter(Boolean).length,
+  );
 
   async function handleOpslaan(e: React.FormEvent) {
     e.preventDefault();
@@ -664,7 +810,7 @@ export default function LeerkrachtPage() {
       if (!v.vraagtekst.trim()) {
         setMelding({
           type: "fout",
-          tekst: `Vul de vraagtekst in bij vraag ${i + 1}.`,
+          tekst: `Vul de vraagtekst of instructie in bij vraag ${i + 1}.`,
         });
         return;
       }
@@ -673,36 +819,158 @@ export default function LeerkrachtPage() {
         if (!v.openJuistAntwoord.trim()) {
           setMelding({
             type: "fout",
-            tekst: `Vul het exacte juiste antwoord in bij open vraag ${i + 1}.`,
+            tekst: `Vul het exacte antwoord in bij vraag ${i + 1}.`,
           });
           return;
         }
-
         geformatteerdeVragen.push({
           type: "open",
           vraagtekst: v.vraagtekst.trim(),
           opties: [],
           juist_antwoord: v.openJuistAntwoord.trim(),
         });
+      } else if (v.type === "juist_fout") {
+        geformatteerdeVragen.push({
+          type: "juist_fout",
+          vraagtekst: v.vraagtekst.trim(),
+          opties: JUIST_FOUT_OPTIES,
+          juist_antwoord: JUIST_FOUT_OPTIES[v.juistIndex] || "Juist",
+        });
+      } else if (v.type === "meerdere") {
+        const ingevuldeOpties = v.opties.map((o) => o.trim()).filter(Boolean);
+        const juisteTeksten = v.juisteIndices
+          .map((idx) => v.opties[idx]?.trim())
+          .filter(Boolean);
+
+        if (ingevuldeOpties.length < 2 || juisteTeksten.length === 0) {
+          setMelding({
+            type: "fout",
+            tekst: `Vraag ${i + 1} heeft minstens 2 opties en 1 aangevinkt juist antwoord nodig.`,
+          });
+          return;
+        }
+        geformatteerdeVragen.push({
+          type: "meerdere",
+          vraagtekst: v.vraagtekst.trim(),
+          opties: ingevuldeOpties,
+          juist_antwoord: JSON.stringify(juisteTeksten),
+        });
+      } else if (v.type === "koppelen") {
+        const geldigeParen = v.paren
+          .map((p) => ({ links: p.links.trim(), rechts: p.rechts.trim() }))
+          .filter((p) => p.links && p.rechts);
+
+        if (geldigeParen.length < 2) {
+          setMelding({
+            type: "fout",
+            tekst: `Vul bij vraag ${i + 1} minstens 2 volledige koppelparen in.`,
+          });
+          return;
+        }
+        const rechterOpties = geldigeParen.map((p) => p.rechts);
+        const geschud = [...rechterOpties].reverse();
+
+        geformatteerdeVragen.push({
+          type: "koppelen",
+          vraagtekst: v.vraagtekst.trim(),
+          opties: geschud,
+          juist_antwoord: JSON.stringify({ paren: geldigeParen }),
+        });
+      } else if (v.type === "volgorde") {
+        const stappen = v.volgorde.map((s) => s.trim()).filter(Boolean);
+        if (stappen.length < 2) {
+          setMelding({
+            type: "fout",
+            tekst: `Vul bij vraag ${i + 1} minstens 2 stappen in de juiste volgorde in.`,
+          });
+          return;
+        }
+        const geschud =
+          stappen.length >= 3
+            ? [stappen[stappen.length - 1], ...stappen.slice(0, -1)]
+            : [...stappen].reverse();
+
+        geformatteerdeVragen.push({
+          type: "volgorde",
+          vraagtekst: v.vraagtekst.trim(),
+          opties: geschud,
+          juist_antwoord: JSON.stringify({ volgorde: stappen }),
+        });
+      } else if (v.type === "gatentekst") {
+        if (!v.gatenTekst.trim()) {
+          setMelding({
+            type: "fout",
+            tekst: `Vul de tekst met gaten ([1], [2], ...) in bij vraag ${i + 1}.`,
+          });
+          return;
+        }
+        const geformatteerdeGaten: GatItem[] = [];
+        for (let gIdx = 0; gIdx < v.gaten.length; gIdx++) {
+          const gat = v.gaten[gIdx];
+          const opties = gat.opties.map((o) => o.trim()).filter(Boolean);
+          const juist = gat.juist.trim() || opties[0] || "";
+          if (opties.length < 2 || !juist) {
+            setMelding({
+              type: "fout",
+              tekst: `Vul bij vraag ${i + 1} voor gat [${gIdx + 1}] minstens 2 keuzemogelijkheden in.`,
+            });
+            return;
+          }
+          const alleOpties = opties.includes(juist)
+            ? opties
+            : [juist, ...opties];
+          geformatteerdeGaten.push({ opties: alleOpties, juist });
+        }
+
+        geformatteerdeVragen.push({
+          type: "gatentekst",
+          vraagtekst: v.vraagtekst.trim(),
+          opties: [],
+          juist_antwoord: JSON.stringify({
+            gatenTekst: v.gatenTekst.trim(),
+            gaten: geformatteerdeGaten,
+          }),
+        });
+      } else if (v.type === "alinea") {
+        const totaalAlineas = Math.max(aantalAlineasInTekst, v.juisteAlinea);
+        const alineaOpties = Array.from(
+          { length: totaalAlineas },
+          (_, idx) => `Alinea ${idx + 1}`,
+        );
+        geformatteerdeVragen.push({
+          type: "alinea",
+          vraagtekst: v.vraagtekst.trim(),
+          opties: alineaOpties,
+          juist_antwoord: `Alinea ${v.juisteAlinea}`,
+        });
+      } else if (v.type === "ai_open") {
+        if (!v.modelAntwoord.trim()) {
+          setMelding({
+            type: "fout",
+            tekst: `Vul een modelantwoord in bij vraag ${i + 1} zodat de AI weet waarop ze moet letten.`,
+          });
+          return;
+        }
+        geformatteerdeVragen.push({
+          type: "ai_open",
+          vraagtekst: v.vraagtekst.trim(),
+          opties: [],
+          juist_antwoord: JSON.stringify({
+            modelAntwoord: v.modelAntwoord.trim(),
+          }),
+        });
       } else {
+        // Standaard meerkeuze
         const ingevuldeOpties = v.opties.map((o) => o.trim()).filter(Boolean);
         const juistAntwoord = v.opties[v.juistIndex]?.trim();
 
-        if (ingevuldeOpties.length < 2) {
+        if (ingevuldeOpties.length < 2 || !juistAntwoord) {
           setMelding({
             type: "fout",
-            tekst: `Vraag ${i + 1} heeft minstens 2 antwoordopties nodig.`,
+            tekst: `Vraag ${i + 1} heeft minstens 2 opties en een aangeduid juist antwoord nodig.`,
           });
           return;
         }
-        if (!juistAntwoord) {
-          setMelding({
-            type: "fout",
-            tekst: `Duid bij vraag ${i + 1} een ingevulde optie aan als juist antwoord.`,
-          });
-          return;
-        }
-
         geformatteerdeVragen.push({
           type: "meerkeuze",
           vraagtekst: v.vraagtekst.trim(),
@@ -749,7 +1017,7 @@ export default function LeerkrachtPage() {
     setMelding({
       type: "ok",
       tekst: wasBewerking
-        ? "Wijzigingen opgeslagen! De opdracht is meteen bijgewerkt voor de gekozen leerlingen."
+        ? "Wijzigingen opgeslagen!"
         : `Opdracht opgeslagen onder het vak ${opgeslagenVak}!`,
     });
     await laadGegevens(token);
@@ -1777,7 +2045,9 @@ export default function LeerkrachtPage() {
                 </label>
                 <span className="text-xs text-slate-400">
                   {aantalWoorden} woorden (±{" "}
-                  {Math.max(1, Math.round(aantalWoorden / 180))} min. leestijd)
+                  {Math.max(1, Math.round(aantalWoorden / 180))} min. leestijd •{" "}
+                  {aantalAlineasInTekst}{" "}
+                  {aantalAlineasInTekst === 1 ? "alinea" : "alinea's"})
                 </span>
               </div>
               <textarea
@@ -1807,6 +2077,7 @@ export default function LeerkrachtPage() {
               </div>
             </label>
 
+            {/* VRAAG-EDITOR VOOR ALLE 9 TYPES */}
             <div className="pt-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
                 <h2 className="text-xl font-bold">
@@ -1828,34 +2099,25 @@ export default function LeerkrachtPage() {
                     className="p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <span className="font-bold text-sm text-slate-700">
                           Vraag {vIdx + 1}
                         </span>
-                        <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => updateVraagType(vIdx, "meerkeuze")}
-                            className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                              v.type === "meerkeuze"
-                                ? "bg-blue-600 text-white"
-                                : "text-slate-600 hover:text-slate-900"
-                            }`}
-                          >
-                            Meerkeuze
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateVraagType(vIdx, "open")}
-                            className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                              v.type === "open"
-                                ? "bg-blue-600 text-white"
-                                : "text-slate-600 hover:text-slate-900"
-                            }`}
-                          >
-                            Open vraag
-                          </button>
-                        </div>
+                        <select
+                          value={v.type}
+                          onChange={(e) =>
+                            updateVraagType(vIdx, e.target.value as VraagType)
+                          }
+                          className="p-2 text-xs font-bold bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                        >
+                          {(Object.keys(VRAAG_TYPE_LABELS) as VraagType[]).map(
+                            (t) => (
+                              <option key={t} value={t}>
+                                {VRAAG_TYPE_LABELS[t]}
+                              </option>
+                            ),
+                          )}
+                        </select>
                       </div>
 
                       {vragen.length > 1 && (
@@ -1872,27 +2134,27 @@ export default function LeerkrachtPage() {
                     <input
                       type="text"
                       value={v.vraagtekst}
-                      onChange={(e) => updateVraagTekst(vIdx, e.target.value)}
-                      placeholder="Typ hier de vraag..."
+                      onChange={(e) =>
+                        updateVraag(vIdx, { vraagtekst: e.target.value })
+                      }
+                      placeholder={
+                        v.type === "juist_fout"
+                          ? "Typ een stelling over de tekst..."
+                          : v.type === "koppelen"
+                            ? "bv. Verbind elk begrip met de juiste uitleg:"
+                            : v.type === "volgorde"
+                              ? "bv. Zet deze stappen in de juiste chronologische volgorde:"
+                              : v.type === "gatentekst"
+                                ? "bv. Vul de ontbrekende woorden in de samenvatting aan:"
+                                : v.type === "alinea"
+                                  ? "bv. In welke alinea legt de auteur dit verschijnsel uit?"
+                                  : "Typ hier de vraag..."
+                      }
                       className="w-full p-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
 
-                    {v.type === "open" ? (
-                      <div className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-slate-600">
-                          Exact juist antwoord (zoals het in de tekst staat):
-                        </label>
-                        <input
-                          type="text"
-                          value={v.openJuistAntwoord}
-                          onChange={(e) =>
-                            updateOpenAntwoord(vIdx, e.target.value)
-                          }
-                          placeholder="bv. binnen drie seconden"
-                          className="w-full p-2.5 bg-green-50/70 border border-green-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-                        />
-                      </div>
-                    ) : (
+                    {/* TYPE 1: MEERKEUZE */}
+                    {v.type === "meerkeuze" && (
                       <div className="space-y-2">
                         <p className="text-xs font-semibold text-slate-500">
                           Antwoordmogelijkheden (vink het juiste antwoord aan):
@@ -1913,13 +2175,7 @@ export default function LeerkrachtPage() {
                                 name={`juist-${vIdx}`}
                                 checked={isJuist}
                                 onChange={() =>
-                                  setVragen((prev) =>
-                                    prev.map((item, idx) =>
-                                      idx === vIdx
-                                        ? { ...item, juistIndex: oIdx }
-                                        : item,
-                                    ),
-                                  )
+                                  updateVraag(vIdx, { juistIndex: oIdx })
                                 }
                                 className="w-4 h-4 accent-green-600 cursor-pointer"
                               />
@@ -1949,7 +2205,6 @@ export default function LeerkrachtPage() {
                             </div>
                           );
                         })}
-
                         <button
                           type="button"
                           onClick={() => voegOptieToe(vIdx)}
@@ -1957,6 +2212,416 @@ export default function LeerkrachtPage() {
                         >
                           + Extra antwoordoptie
                         </button>
+                      </div>
+                    )}
+
+                    {/* TYPE 2: EXACT OVERTYPEN */}
+                    {v.type === "open" && (
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Exact juist antwoord (zoals het letterlijk in de tekst
+                          staat):
+                        </label>
+                        <input
+                          type="text"
+                          value={v.openJuistAntwoord}
+                          onChange={(e) =>
+                            updateVraag(vIdx, {
+                              openJuistAntwoord: e.target.value,
+                            })
+                          }
+                          placeholder="bv. binnen drie seconden"
+                          className="w-full p-2.5 bg-green-50/70 border border-green-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+                        />
+                      </div>
+                    )}
+
+                    {/* TYPE 3: JUIST / FOUT / STAAT NIET IN DE TEKST */}
+                    {v.type === "juist_fout" && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-slate-500">
+                          Duid het juiste antwoord voor deze stelling aan:
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {JUIST_FOUT_OPTIES.map((label, oIdx) => {
+                            const isJuist = v.juistIndex === oIdx;
+                            return (
+                              <button
+                                key={label}
+                                type="button"
+                                onClick={() =>
+                                  updateVraag(vIdx, { juistIndex: oIdx })
+                                }
+                                className={`p-2.5 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                                  isJuist
+                                    ? "bg-green-100 border-green-500 text-green-900"
+                                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                                }`}
+                              >
+                                {isJuist ? "✓ " : ""}
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TYPE 4: MEERDERE JUISTE ANTWOORDEN */}
+                    {v.type === "meerdere" && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-slate-500">
+                          Vink ALLE juiste antwoorden aan:
+                        </p>
+                        {v.opties.map((optie, oIdx) => {
+                          const isJuist = v.juisteIndices.includes(oIdx);
+                          return (
+                            <div
+                              key={oIdx}
+                              className={`flex items-center gap-2 p-2 rounded-lg border ${
+                                isJuist
+                                  ? "bg-green-50 border-green-400"
+                                  : "bg-white border-slate-200"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isJuist}
+                                onChange={() => toggleJuisteIndex(vIdx, oIdx)}
+                                className="w-4 h-4 accent-green-600 cursor-pointer"
+                              />
+                              <input
+                                type="text"
+                                value={optie}
+                                onChange={(e) =>
+                                  updateOptie(vIdx, oIdx, e.target.value)
+                                }
+                                placeholder={`Optie ${oIdx + 1}`}
+                                className="flex-1 text-sm bg-transparent focus:outline-none"
+                              />
+                              {isJuist && (
+                                <span className="text-xs font-bold text-green-700 px-2">
+                                  ✓ Juist
+                                </span>
+                              )}
+                              {v.opties.length > 2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => verwijderOptie(vIdx, oIdx)}
+                                  className="text-xs text-slate-400 hover:text-red-600 px-1 cursor-pointer"
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => voegOptieToe(vIdx)}
+                          className="text-xs text-blue-600 hover:underline font-medium pt-1 cursor-pointer"
+                        >
+                          + Extra keuzeoptie
+                        </button>
+                      </div>
+                    )}
+
+                    {/* TYPE 5: KOPPELEN (MATCHING) */}
+                    {v.type === "koppelen" && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-slate-500">
+                          Zet links het begrip en rechts de bijhorende betekenis
+                          (wordt automatisch gehusseld):
+                        </p>
+                        {v.paren.map((paar, pIdx) => (
+                          <div
+                            key={pIdx}
+                            className="grid grid-cols-1 sm:grid-cols-11 gap-2 items-center"
+                          >
+                            <input
+                              type="text"
+                              value={paar.links}
+                              onChange={(e) => {
+                                const nieuw = v.paren.map((p, idx) =>
+                                  idx === pIdx
+                                    ? { ...p, links: e.target.value }
+                                    : p,
+                                );
+                                updateVraag(vIdx, { paren: nieuw });
+                              }}
+                              placeholder={`Item ${pIdx + 1} (links)`}
+                              className="sm:col-span-5 p-2 text-sm bg-white border border-slate-300 rounded-lg"
+                            />
+                            <span className="hidden sm:block sm:col-span-1 text-center font-bold text-slate-400">
+                              →
+                            </span>
+                            <input
+                              type="text"
+                              value={paar.rechts}
+                              onChange={(e) => {
+                                const nieuw = v.paren.map((p, idx) =>
+                                  idx === pIdx
+                                    ? { ...p, rechts: e.target.value }
+                                    : p,
+                                );
+                                updateVraag(vIdx, { paren: nieuw });
+                              }}
+                              placeholder={`Match ${pIdx + 1} (rechts)`}
+                              className="sm:col-span-4 p-2 text-sm bg-green-50/50 border border-green-300 rounded-lg"
+                            />
+                            {v.paren.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateVraag(vIdx, {
+                                    paren: v.paren.filter(
+                                      (_, idx) => idx !== pIdx,
+                                    ),
+                                  })
+                                }
+                                className="sm:col-span-1 text-xs text-slate-400 hover:text-red-600 cursor-pointer"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateVraag(vIdx, {
+                              paren: [...v.paren, { links: "", rechts: "" }],
+                            })
+                          }
+                          className="text-xs text-blue-600 hover:underline font-medium pt-1 cursor-pointer"
+                        >
+                          + Extra koppelpaar
+                        </button>
+                      </div>
+                    )}
+
+                    {/* TYPE 6: VOLGORDE BEPALEN */}
+                    {v.type === "volgorde" && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-slate-500">
+                          Geef de stappen in de JUISTE volgorde op (van 1 naar
+                          laatste):
+                        </p>
+                        {v.volgorde.map((stapTekst, sIdx) => (
+                          <div key={sIdx} className="flex items-center gap-2">
+                            <span className="w-6 h-6 rounded-full bg-blue-100 text-blue-800 text-xs font-bold flex items-center justify-center shrink-0">
+                              {sIdx + 1}
+                            </span>
+                            <input
+                              type="text"
+                              value={stapTekst}
+                              onChange={(e) => {
+                                const nieuw = v.volgorde.map((s, idx) =>
+                                  idx === sIdx ? e.target.value : s,
+                                );
+                                updateVraag(vIdx, { volgorde: nieuw });
+                              }}
+                              placeholder={`Stap ${sIdx + 1}`}
+                              className="flex-1 p-2 text-sm bg-white border border-slate-300 rounded-lg"
+                            />
+                            {v.volgorde.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateVraag(vIdx, {
+                                    volgorde: v.volgorde.filter(
+                                      (_, idx) => idx !== sIdx,
+                                    ),
+                                  })
+                                }
+                                className="text-xs text-slate-400 hover:text-red-600 px-1 cursor-pointer"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateVraag(vIdx, {
+                              volgorde: [...v.volgorde, ""],
+                            })
+                          }
+                          className="text-xs text-blue-600 hover:underline font-medium pt-1 cursor-pointer"
+                        >
+                          + Extra stap
+                        </button>
+                      </div>
+                    )}
+
+                    {/* TYPE 7: GATENTEKST */}
+                    {v.type === "gatentekst" && (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Zinnen met gaten (typ{" "}
+                            <code className="bg-white px-1 rounded border">
+                              [1]
+                            </code>
+                            ,{" "}
+                            <code className="bg-white px-1 rounded border">
+                              [2]
+                            </code>
+                            , ... op de plek van elk ontbrekend woord):
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={v.gatenTekst}
+                            onChange={(e) =>
+                              updateVraag(vIdx, { gatenTekst: e.target.value })
+                            }
+                            placeholder="bv. Een goede blog start met een duidelijke [1] en gebruikt tussentitels met de stijl [2]."
+                            className="w-full p-2.5 text-sm bg-white border border-slate-300 rounded-lg"
+                          />
+                        </div>
+
+                        {v.gaten.map((gat, gIdx) => (
+                          <div
+                            key={gIdx}
+                            className="p-3 bg-white border border-slate-200 rounded-lg space-y-2"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-indigo-700">
+                                Keuzes voor gat [{gIdx + 1}] (eerste vakje =
+                                juiste woord)
+                              </span>
+                              {v.gaten.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateVraag(vIdx, {
+                                      gaten: v.gaten.filter(
+                                        (_, idx) => idx !== gIdx,
+                                      ),
+                                    })
+                                  }
+                                  className="text-xs text-red-600 hover:underline cursor-pointer"
+                                >
+                                  Verwijder gat
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              {gat.opties.map((opt, oIdx) => (
+                                <input
+                                  key={oIdx}
+                                  type="text"
+                                  value={opt}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    const nieuweOpties = gat.opties.map(
+                                      (o, idx) => (idx === oIdx ? val : o),
+                                    );
+                                    const nieuweGaten = v.gaten.map((g, idx) =>
+                                      idx === gIdx
+                                        ? {
+                                            opties: nieuweOpties,
+                                            juist:
+                                              oIdx === 0
+                                                ? val
+                                                : g.juist || nieuweOpties[0],
+                                          }
+                                        : g,
+                                    );
+                                    updateVraag(vIdx, { gaten: nieuweGaten });
+                                  }}
+                                  placeholder={
+                                    oIdx === 0
+                                      ? `Juist woord [${gIdx + 1}]`
+                                      : `Afleider ${oIdx}`
+                                  }
+                                  className={`p-2 text-xs rounded-lg border ${
+                                    oIdx === 0
+                                      ? "bg-green-50 border-green-400 font-semibold"
+                                      : "bg-slate-50 border-slate-300"
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateVraag(vIdx, {
+                              gaten: [
+                                ...v.gaten,
+                                { opties: ["", "", ""], juist: "" },
+                              ],
+                            })
+                          }
+                          className="text-xs text-blue-600 hover:underline font-medium cursor-pointer"
+                        >
+                          + Gat [{v.gaten.length + 1}] toevoegen
+                        </button>
+                      </div>
+                    )}
+
+                    {/* TYPE 8: BEWIJSALINEA AANDUIDEN */}
+                    {v.type === "alinea" && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold text-slate-500">
+                          Welke alinea van de leestekst is het juiste antwoord?
+                          (Jouw tekst telt momenteel{" "}
+                          <strong>{aantalAlineasInTekst}</strong>{" "}
+                          {aantalAlineasInTekst === 1 ? "alinea" : "alinea's"}):
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {Array.from(
+                            {
+                              length: Math.max(
+                                aantalAlineasInTekst,
+                                v.juisteAlinea,
+                              ),
+                            },
+                            (_, idx) => idx + 1,
+                          ).map((nr) => (
+                            <button
+                              key={nr}
+                              type="button"
+                              onClick={() =>
+                                updateVraag(vIdx, { juisteAlinea: nr })
+                              }
+                              className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                                v.juisteAlinea === nr
+                                  ? "bg-green-600 text-white border-green-600"
+                                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                              }`}
+                            >
+                              {v.juisteAlinea === nr ? "✓ " : ""}Alinea {nr}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TYPE 9: VRIJE OPEN VRAAG MET AI-VERBETERING */}
+                    {v.type === "ai_open" && (
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-violet-900">
+                          ✨ Modelantwoord / kernpunten voor de AI-verbeteraar:
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={v.modelAntwoord}
+                          onChange={(e) =>
+                            updateVraag(vIdx, { modelAntwoord: e.target.value })
+                          }
+                          placeholder="bv. Jongeren gebruiken die woorden om bij een groep te horen en zodat volwassenen hen niet meteen begrijpen."
+                          className="w-full p-2.5 bg-violet-50/70 border border-violet-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+                        />
+                        <p className="text-[11px] text-slate-500">
+                          De leerling mag in eigen woorden antwoorden; Gemini
+                          vergelijkt het antwoord inhoudelijk met jouw
+                          modelantwoord.
+                        </p>
                       </div>
                     )}
                   </div>
@@ -2305,7 +2970,6 @@ export default function LeerkrachtPage() {
         {/* TAB 3: MIJN LEERLINGEN & GROEPEN */}
         {actieveTab === "leerlingen" && (
           <div className="space-y-8">
-            {/* 1. Bestaande schoolklassen in 1 klik koppelen (zichtbaar voor ALLE leerkrachten) */}
             {overigeLeerlingen.length > 0 && (
               <div className="bg-indigo-50/70 p-6 rounded-2xl border border-indigo-200 space-y-4">
                 <div>
@@ -2388,7 +3052,6 @@ export default function LeerkrachtPage() {
               </div>
             )}
 
-            {/* 2. ENKEL VOOR SUPERACCOUNT: Hele klas of schoollijst importeren via Excel / CSV */}
             {profiel.is_admin && (
               <div className="bg-amber-50/50 p-6 rounded-2xl shadow-sm border border-amber-200 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -2448,7 +3111,6 @@ export default function LeerkrachtPage() {
               </div>
             )}
 
-            {/* 3. ENKEL VOOR SUPERACCOUNT: Eén nieuw leerlingaccount aanmaken */}
             {profiel.is_admin && (
               <form
                 onSubmit={handleLeerlingAanmaken}
@@ -2545,7 +3207,6 @@ export default function LeerkrachtPage() {
               </div>
             )}
 
-            {/* Overzicht gekoppelde leerlingen */}
             <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                 <h2 className="text-lg font-bold">
@@ -2766,11 +3427,6 @@ export default function LeerkrachtPage() {
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <p className="font-semibold text-sm">
                         Vraag {idx + 1}: {item.vraagtekst}
-                        {item.type === "open" && (
-                          <span className="ml-2 text-xs font-normal text-slate-500">
-                            (Open vraag)
-                          </span>
-                        )}
                       </p>
                       <span
                         className={`text-xs font-bold px-2.5 py-0.5 rounded-full shrink-0 ${
@@ -2791,6 +3447,12 @@ export default function LeerkrachtPage() {
                     {!item.is_juist && (
                       <p className="text-sm text-green-800 mt-1">
                         <strong>Juist antwoord:</strong> {item.juist_antwoord}
+                      </p>
+                    )}
+
+                    {item.ai_feedback && (
+                      <p className="text-xs text-violet-800 mt-1.5 italic">
+                        ✨ AI-feedback: {item.ai_feedback}
                       </p>
                     )}
                   </div>

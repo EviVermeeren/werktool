@@ -3,6 +3,12 @@
 import { useState, useEffect } from "react";
 import { createClient } from "@/utils/supabase/client";
 import MascotteAvatar from "@/components/MascotteAvatar";
+import {
+  VraagType,
+  KoppelPaar,
+  parseVraagConfig,
+  controleerAutomatischAntwoord,
+} from "@/utils/vragen";
 
 interface LeerlingAccount {
   id: string;
@@ -33,7 +39,7 @@ interface Oefening {
 
 interface Vraag {
   id: string;
-  type?: "meerkeuze" | "open";
+  type?: string;
   vraagtekst: string;
   opties: string[];
   juist_antwoord: string;
@@ -99,7 +105,6 @@ const STARTER_DIEREN: {
 ];
 
 const WINKEL_ITEMS: WinkelItem[] = [
-  // Brillen & Hoeden
   {
     id: "leesbril",
     naam: "Slimme Leesbril",
@@ -140,7 +145,6 @@ const WINKEL_ITEMS: WinkelItem[] = [
     icoon: "👑",
     beschrijving: "Voor de allergrootste leeskoning of -koningin.",
   },
-  // Spulletjes voor erbij
   {
     id: "plantje",
     naam: "Geluksplantje",
@@ -173,7 +177,6 @@ const WINKEL_ITEMS: WinkelItem[] = [
     icoon: "🎮",
     beschrijving: "Voor een welverdiende pauze na een sterke reeks.",
   },
-  // Achtergronden
   {
     id: "bg_strand",
     naam: "Zonnig Strand",
@@ -207,14 +210,6 @@ const WINKEL_ITEMS: WinkelItem[] = [
     beschrijving: "Zweef tussen de sterren en planeten op de maan.",
   },
 ];
-
-function normaliseerAntwoord(tekst: string): string {
-  return tekst
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/[.!?]+$/, "")
-    .toLowerCase();
-}
 
 export default function LeesToolPage() {
   const supabase = createClient();
@@ -254,6 +249,7 @@ export default function LeesToolPage() {
   const [gekozenAntwoorden, setGekozenAntwoorden] = useState<
     Record<string, string>
   >({});
+  const [indienenBezig, setIndienenBezig] = useState(false);
 
   // Anti-spiek & tab-tracking
   const [tabSwitches, setTabSwitches] = useState(0);
@@ -500,9 +496,22 @@ export default function LeesToolPage() {
       return;
     }
 
+    // Initialiseer standaardwaarden voor volgorde- en gatenvragen
+    const beginAntwoorden: Record<string, string> = {};
+    for (const v of vragenData) {
+      if (v.type === "volgorde" && Array.isArray(v.opties)) {
+        beginAntwoorden[v.id] = JSON.stringify(v.opties);
+      }
+      if (v.type === "gatentekst") {
+        const cfg = parseVraagConfig(v.juist_antwoord);
+        const aantalGaten = cfg.gaten?.length || 0;
+        beginAntwoorden[v.id] = JSON.stringify(Array(aantalGaten).fill(""));
+      }
+    }
+
     setOefening(gekozenOefening);
     setVragen(vragenData);
-    setGekozenAntwoorden({});
+    setGekozenAntwoorden(beginAntwoorden);
     setTabSwitches(0);
     setWaarschuwingOpen(false);
     setAiOpen(false);
@@ -518,36 +527,103 @@ export default function LeesToolPage() {
   }
 
   async function dienIn() {
-    if (!oefening || !leerling) return;
+    if (!oefening || !leerling || indienenBezig) return;
 
-    for (const v of vragen) {
-      if (!gekozenAntwoorden[v.id] || !gekozenAntwoorden[v.id].trim()) {
-        alert("Beantwoord eerst alle vragen voor je indient.");
+    // Validatie per vraagtype
+    for (let i = 0; i < vragen.length; i++) {
+      const v = vragen[i];
+      const type = (v.type as VraagType) || "meerkeuze";
+      const raw = gekozenAntwoorden[v.id] || "";
+
+      if (type === "meerdere") {
+        const lijst = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(lijst) || lijst.length === 0) {
+          alert(`Duid bij vraag ${i + 1} minstens één antwoord aan.`);
+          return;
+        }
+      } else if (type === "koppelen") {
+        const cfg = parseVraagConfig(v.juist_antwoord);
+        const paren: KoppelPaar[] = raw ? JSON.parse(raw) : [];
+        const verwachtAantal = cfg.paren?.length || 0;
+        if (paren.length < verwachtAantal || paren.some((p) => !p.rechts)) {
+          alert(`Koppel bij vraag ${i + 1} alle items voor je indient.`);
+          return;
+        }
+      } else if (type === "gatentekst") {
+        const keuzes: string[] = raw ? JSON.parse(raw) : [];
+        if (keuzes.length === 0 || keuzes.some((k) => !k)) {
+          alert(`Vul bij vraag ${i + 1} alle gaten in de tekst aan.`);
+          return;
+        }
+      } else if (!raw.trim()) {
+        alert(`Beantwoord eerst vraag ${i + 1} voor je indient.`);
         return;
       }
     }
 
+    setIndienenBezig(true);
     let behaaldeScore = 0;
-    const antwoordenDetail = vragen.map((v) => {
-      const gekozen = gekozenAntwoorden[v.id].trim();
-      const vraagType = v.type === "open" ? "open" : "meerkeuze";
-      const isJuist =
-        vraagType === "open"
-          ? normaliseerAntwoord(gekozen) ===
-            normaliseerAntwoord(v.juist_antwoord)
-          : gekozen === v.juist_antwoord;
+    const antwoordenDetail = [];
 
-      if (isJuist) behaaldeScore++;
+    for (const v of vragen) {
+      const type = (v.type as VraagType) || "meerkeuze";
+      const gekozen = (gekozenAntwoorden[v.id] || "").trim();
 
-      return {
-        vraag_id: v.id,
-        type: vraagType,
-        vraagtekst: v.vraagtekst,
-        gekozen_antwoord: gekozen,
-        juist_antwoord: v.juist_antwoord,
-        is_juist: isJuist,
-      };
-    });
+      if (type === "ai_open") {
+        const cfg = parseVraagConfig(v.juist_antwoord);
+        const modelAntwoord = cfg.modelAntwoord || v.juist_antwoord;
+        let isJuist = false;
+        let aiFeedback = "";
+
+        try {
+          const aiRes = await fetch("/api/nakijken-ai", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              tekst: oefening.tekst,
+              vraagtekst: v.vraagtekst,
+              modelAntwoord,
+              leerlingAntwoord: gekozen,
+            }),
+          });
+          if (aiRes.ok) {
+            const aiData = await aiRes.json();
+            isJuist = Boolean(aiData.isJuist);
+            aiFeedback = aiData.feedback || "";
+          }
+        } catch {
+          isJuist = false;
+        }
+
+        if (isJuist) behaaldeScore++;
+
+        antwoordenDetail.push({
+          vraag_id: v.id,
+          type,
+          vraagtekst: v.vraagtekst,
+          gekozen_antwoord: gekozen,
+          juist_antwoord: modelAntwoord,
+          is_juist: isJuist,
+          ai_feedback: aiFeedback,
+        });
+      } else {
+        const check = controleerAutomatischAntwoord(
+          type,
+          gekozen,
+          v.juist_antwoord,
+        );
+        if (check.isJuist) behaaldeScore++;
+
+        antwoordenDetail.push({
+          vraag_id: v.id,
+          type,
+          vraagtekst: v.vraagtekst,
+          gekozen_antwoord: check.leesbaarLeerling,
+          juist_antwoord: check.leesbaarJuist,
+          is_juist: check.isJuist,
+        });
+      }
+    }
 
     setScore(behaaldeScore);
     setAiOpen(false);
@@ -567,6 +643,8 @@ export default function LeesToolPage() {
     });
 
     const data = await res.json();
+    setIndienenBezig(false);
+
     if (res.ok) {
       setVoortgang((prev) => [
         ...prev,
@@ -774,7 +852,7 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* STAP 1B: KIES JE STARTER-DIERTJE (6 DIERTJES) */}
+      {/* STAP 1B: KIES JE STARTER-DIERTJE */}
       {stap === "starter" && leerling && (
         <div className="max-w-3xl mx-auto bg-white p-6 sm:p-8 rounded-3xl shadow-md border-2 border-amber-200">
           <div className="text-center mb-6">
@@ -848,7 +926,7 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* STAP 2: LEERLINGENDASHBOARD MET MASCOTTE, MUNTJES & WINKEL */}
+      {/* STAP 2: LEERLINGENDASHBOARD */}
       {stap === "dashboard" && leerling && (
         <div className="max-w-5xl mx-auto">
           <div className="bg-white p-5 sm:p-6 rounded-3xl shadow-sm border-2 border-amber-200/80 mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
@@ -901,7 +979,6 @@ export default function LeesToolPage() {
             </div>
           </div>
 
-          {/* Filter op Les / Vak */}
           {uniekeVakken.length > 1 && (
             <div className="bg-white p-4 rounded-2xl border-2 border-indigo-100 mb-4 flex flex-wrap items-center gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-900 mr-1">
@@ -931,7 +1008,6 @@ export default function LeesToolPage() {
             </div>
           )}
 
-          {/* Filter op Categorie */}
           <div className="flex flex-wrap gap-2 mb-6">
             {categorieen.map((cat) => (
               <button
@@ -1029,7 +1105,7 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* STAP 3: OEFENSCHERM (TEKST LINKS IN ALINEA'S, VRAGEN RECHTS) */}
+      {/* STAP 3: OEFENSCHERM MET ALLE 9 VRAAGTYPES */}
       {stap === "oefening" && oefening && leerling && (
         <div
           className={`max-w-7xl mx-auto select-none transition duration-200 ${
@@ -1068,6 +1144,7 @@ export default function LeesToolPage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            {/* LINKERKOLOM: LEESTEKST MET ALINEANUMMERS */}
             <section className="bg-white p-6 sm:p-8 rounded-3xl shadow-sm border-2 border-stone-200 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto">
               <div className="flex items-center justify-between border-b border-stone-100 pb-3 mb-5">
                 <h2 className="text-sm font-extrabold uppercase tracking-wider text-sky-700">
@@ -1079,13 +1156,21 @@ export default function LeesToolPage() {
                 </span>
               </div>
 
-              <div className="bg-[#FAF6EE] border-l-4 border-sky-500 p-5 sm:p-6 rounded-r-2xl space-y-4 leading-relaxed text-base sm:text-[17px] text-stone-800">
+              <div className="bg-[#FAF6EE] border-l-4 border-sky-500 p-5 sm:p-6 rounded-r-2xl space-y-5 leading-relaxed text-base sm:text-[17px] text-stone-800">
                 {alineaLijst.map((alinea, idx) => (
-                  <p key={idx}>{alinea}</p>
+                  <div key={idx} className="space-y-1">
+                    {alineaLijst.length > 1 && (
+                      <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider text-sky-700/70">
+                        Alinea {idx + 1}
+                      </span>
+                    )}
+                    <p>{alinea}</p>
+                  </div>
                 ))}
               </div>
             </section>
 
+            {/* RECHTERKOLOM: ALLE 9 VRAAGTYPES */}
             <section className="bg-white p-6 sm:p-8 rounded-3xl shadow-sm border-2 border-stone-200">
               <div className="flex items-center justify-between border-b border-stone-100 pb-3 mb-5">
                 <h2 className="text-sm font-extrabold uppercase tracking-wider text-stone-700">
@@ -1096,84 +1181,382 @@ export default function LeesToolPage() {
                 </span>
               </div>
 
-              <div className="space-y-6 mb-8">
-                {vragen.map((v, idx) => (
-                  <div
-                    key={v.id}
-                    className="pb-6 border-b border-stone-200 last:border-b-0 last:pb-0"
-                  >
-                    <p className="font-bold mb-3 text-stone-900">
-                      Vraag {idx + 1}: {v.vraagtekst}
-                    </p>
+              <div className="space-y-7 mb-8">
+                {vragen.map((v, idx) => {
+                  const type = (v.type as VraagType) || "meerkeuze";
 
-                    {v.type === "open" ? (
-                      <div className="space-y-1.5">
-                        <input
-                          type="text"
-                          value={gekozenAntwoorden[v.id] || ""}
-                          onChange={(e) =>
+                  return (
+                    <div
+                      key={v.id}
+                      className="pb-6 border-b border-stone-200 last:border-b-0 last:pb-0"
+                    >
+                      <p className="font-bold mb-3 text-stone-900">
+                        Vraag {idx + 1}: {v.vraagtekst}
+                      </p>
+
+                      {/* 1. MEERKEUZE & 3. JUIST / FOUT / STAAT NIET IN DE TEKST */}
+                      {(type === "meerkeuze" || type === "juist_fout") && (
+                        <div className="space-y-2">
+                          {(v.opties || []).map((optie) => (
+                            <label
+                              key={optie}
+                              className={`flex items-start gap-3 p-3.5 border-2 rounded-2xl cursor-pointer transition ${
+                                gekozenAntwoorden[v.id] === optie
+                                  ? "border-sky-500 bg-sky-50/70"
+                                  : "border-stone-200 hover:bg-stone-50"
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name={`vraag-${v.id}`}
+                                value={optie}
+                                checked={gekozenAntwoorden[v.id] === optie}
+                                onChange={() =>
+                                  setGekozenAntwoorden((prev) => ({
+                                    ...prev,
+                                    [v.id]: optie,
+                                  }))
+                                }
+                                className="mt-1 accent-sky-600"
+                              />
+                              <span className="text-sm sm:text-base">
+                                {optie}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* 2. EXACT OVERTYPEN */}
+                      {type === "open" && (
+                        <div className="space-y-1.5">
+                          <input
+                            type="text"
+                            value={gekozenAntwoorden[v.id] || ""}
+                            onChange={(e) =>
+                              setGekozenAntwoorden((prev) => ({
+                                ...prev,
+                                [v.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Typ hier het exacte antwoord uit de tekst..."
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="w-full p-3 border-2 border-stone-200 rounded-2xl focus:outline-none focus:border-sky-500 select-text"
+                          />
+                          <p className="text-xs text-stone-400">
+                            Typ het antwoord letterlijk over uit de tekst
+                            (plakken is uitgeschakeld).
+                          </p>
+                        </div>
+                      )}
+
+                      {/* 4. MEERDERE JUISTE ANTWOORDEN */}
+                      {type === "meerdere" && (
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold text-sky-700 mb-1">
+                            Meerdere antwoorden mogelijk — vink alles aan wat
+                            juist is:
+                          </p>
+                          {(v.opties || []).map((optie) => {
+                            const huidigeLijst: string[] = gekozenAntwoorden[
+                              v.id
+                            ]
+                              ? JSON.parse(gekozenAntwoorden[v.id])
+                              : [];
+                            const aangevinkt = huidigeLijst.includes(optie);
+
+                            return (
+                              <label
+                                key={optie}
+                                className={`flex items-start gap-3 p-3.5 border-2 rounded-2xl cursor-pointer transition ${
+                                  aangevinkt
+                                    ? "border-sky-500 bg-sky-50/70"
+                                    : "border-stone-200 hover:bg-stone-50"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={aangevinkt}
+                                  onChange={() => {
+                                    const nieuw = aangevinkt
+                                      ? huidigeLijst.filter((x) => x !== optie)
+                                      : [...huidigeLijst, optie];
+                                    setGekozenAntwoorden((prev) => ({
+                                      ...prev,
+                                      [v.id]: JSON.stringify(nieuw),
+                                    }));
+                                  }}
+                                  className="mt-1 accent-sky-600"
+                                />
+                                <span className="text-sm sm:text-base">
+                                  {optie}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* 5. KOPPELEN (MATCHING) */}
+                      {type === "koppelen" &&
+                        (() => {
+                          const cfg = parseVraagConfig(v.juist_antwoord);
+                          const linkerItems = (cfg.paren || []).map(
+                            (p) => p.links,
+                          );
+                          const rechterOpties = v.opties || [];
+                          const huidigeParen: KoppelPaar[] = gekozenAntwoorden[
+                            v.id
+                          ]
+                            ? JSON.parse(gekozenAntwoorden[v.id])
+                            : linkerItems.map((links) => ({
+                                links,
+                                rechts: "",
+                              }));
+
+                          return (
+                            <div className="space-y-2.5">
+                              {linkerItems.map((linksItem, pIdx) => {
+                                const gekozenRechts =
+                                  huidigeParen.find(
+                                    (p) => p.links === linksItem,
+                                  )?.rechts || "";
+
+                                return (
+                                  <div
+                                    key={pIdx}
+                                    className="p-3 bg-stone-50 border-2 border-stone-200 rounded-2xl flex flex-col sm:flex-row sm:items-center gap-2.5"
+                                  >
+                                    <span className="font-bold text-sm text-stone-800 sm:w-2/5">
+                                      {linksItem}
+                                    </span>
+                                    <select
+                                      value={gekozenRechts}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        const nieuw = linkerItems.map((l) => ({
+                                          links: l,
+                                          rechts:
+                                            l === linksItem
+                                              ? val
+                                              : huidigeParen.find(
+                                                  (p) => p.links === l,
+                                                )?.rechts || "",
+                                        }));
+                                        setGekozenAntwoorden((prev) => ({
+                                          ...prev,
+                                          [v.id]: JSON.stringify(nieuw),
+                                        }));
+                                      }}
+                                      className="flex-1 p-2.5 text-sm bg-white border-2 border-stone-300 rounded-xl focus:outline-none focus:border-sky-500 cursor-pointer"
+                                    >
+                                      <option value="">
+                                        Kies bijhorende match...
+                                      </option>
+                                      {rechterOpties.map((ro, rIdx) => (
+                                        <option key={rIdx} value={ro}>
+                                          {ro}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+
+                      {/* 6. VOLGORDE BEPALEN */}
+                      {type === "volgorde" &&
+                        (() => {
+                          const stappen: string[] = gekozenAntwoorden[v.id]
+                            ? JSON.parse(gekozenAntwoorden[v.id])
+                            : v.opties || [];
+
+                          const verplaats = (
+                            vanIdx: number,
+                            naarIdx: number,
+                          ) => {
+                            if (naarIdx < 0 || naarIdx >= stappen.length)
+                              return;
+                            const kopie = [...stappen];
+                            const [item] = kopie.splice(vanIdx, 1);
+                            kopie.splice(naarIdx, 0, item);
                             setGekozenAntwoorden((prev) => ({
                               ...prev,
-                              [v.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="Typ hier het exacte antwoord uit de tekst..."
-                          autoComplete="off"
-                          spellCheck={false}
-                          className="w-full p-3 border-2 border-stone-200 rounded-2xl focus:outline-none focus:border-sky-500 select-text"
-                        />
-                        <p className="text-xs text-stone-400">
-                          Typ het antwoord letterlijk over uit de tekst (plakken
-                          is uitgeschakeld).
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {v.opties.map((optie) => (
-                          <label
-                            key={optie}
-                            className={`flex items-start gap-3 p-3.5 border-2 rounded-2xl cursor-pointer transition ${
-                              gekozenAntwoorden[v.id] === optie
-                                ? "border-sky-500 bg-sky-50/70"
-                                : "border-stone-200 hover:bg-stone-50"
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name={`vraag-${v.id}`}
-                              value={optie}
-                              checked={gekozenAntwoorden[v.id] === optie}
-                              onChange={() =>
-                                setGekozenAntwoorden((prev) => ({
-                                  ...prev,
-                                  [v.id]: optie,
-                                }))
-                              }
-                              className="mt-1 accent-sky-600"
-                            />
-                            <span className="text-sm sm:text-base">
-                              {optie}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                              [v.id]: JSON.stringify(kopie),
+                            }));
+                          };
+
+                          return (
+                            <div className="space-y-2">
+                              <p className="text-xs font-semibold text-sky-700 mb-1">
+                                Gebruik de pijltjes om de stappen van boven naar
+                                onder in de juiste volgorde te zetten:
+                              </p>
+                              {stappen.map((stapTekst, sIdx) => (
+                                <div
+                                  key={`${stapTekst}-${sIdx}`}
+                                  className="flex items-center justify-between gap-3 p-3 bg-stone-50 border-2 border-stone-200 rounded-2xl"
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <span className="w-7 h-7 rounded-full bg-sky-500 text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                                      {sIdx + 1}
+                                    </span>
+                                    <span className="text-sm font-medium">
+                                      {stapTekst}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => verplaats(sIdx, sIdx - 1)}
+                                      disabled={sIdx === 0}
+                                      className="px-2.5 py-1 rounded-lg bg-white border border-stone-300 text-xs font-bold disabled:opacity-30 hover:bg-sky-50 cursor-pointer"
+                                    >
+                                      ▲
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => verplaats(sIdx, sIdx + 1)}
+                                      disabled={sIdx === stappen.length - 1}
+                                      className="px-2.5 py-1 rounded-lg bg-white border border-stone-300 text-xs font-bold disabled:opacity-30 hover:bg-sky-50 cursor-pointer"
+                                    >
+                                      ▼
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
+
+                      {/* 7. GATENTEKST MET WOORDBANK */}
+                      {type === "gatentekst" &&
+                        (() => {
+                          const cfg = parseVraagConfig(v.juist_antwoord);
+                          const gaten = cfg.gaten || [];
+                          const huidigeKeuzes: string[] = gekozenAntwoorden[
+                            v.id
+                          ]
+                            ? JSON.parse(gekozenAntwoorden[v.id])
+                            : Array(gaten.length).fill("");
+
+                          const delen = (cfg.gatenTekst || "").split(
+                            /(\[\d+\])/g,
+                          );
+
+                          return (
+                            <div className="p-4 bg-[#FAF6EE] border-2 border-amber-200 rounded-2xl leading-loose text-sm sm:text-base">
+                              {delen.map((deel, dIdx) => {
+                                const match = deel.match(/^\[(\d+)\]$/);
+                                if (!match) {
+                                  return <span key={dIdx}>{deel}</span>;
+                                }
+                                const gatIdx = Number(match[1]) - 1;
+                                const gatConfig = gaten[gatIdx];
+                                if (!gatConfig)
+                                  return <span key={dIdx}>{deel}</span>;
+
+                                return (
+                                  <select
+                                    key={dIdx}
+                                    value={huidigeKeuzes[gatIdx] || ""}
+                                    onChange={(e) => {
+                                      const kopie = [...huidigeKeuzes];
+                                      kopie[gatIdx] = e.target.value;
+                                      setGekozenAntwoorden((prev) => ({
+                                        ...prev,
+                                        [v.id]: JSON.stringify(kopie),
+                                      }));
+                                    }}
+                                    className="mx-1 px-2.5 py-1 font-bold text-sky-900 bg-white border-2 border-sky-400 rounded-xl focus:outline-none cursor-pointer"
+                                  >
+                                    <option value="">
+                                      [{gatIdx + 1}] Kies...
+                                    </option>
+                                    {gatConfig.opties.map((opt, oIdx) => (
+                                      <option key={oIdx} value={opt}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+
+                      {/* 8. BEWIJSALINEA AANDUIDEN */}
+                      {type === "alinea" && (
+                        <div className="flex flex-wrap gap-2">
+                          {(v.opties || []).map((optie) => {
+                            const actief = gekozenAntwoorden[v.id] === optie;
+                            return (
+                              <button
+                                key={optie}
+                                type="button"
+                                onClick={() =>
+                                  setGekozenAntwoorden((prev) => ({
+                                    ...prev,
+                                    [v.id]: optie,
+                                  }))
+                                }
+                                className={`px-4 py-2.5 rounded-2xl text-sm font-extrabold border-2 transition cursor-pointer ${
+                                  actief
+                                    ? "bg-sky-500 text-white border-sky-700 shadow-sm"
+                                    : "bg-stone-50 text-stone-700 border-stone-200 hover:border-sky-300"
+                                }`}
+                              >
+                                {optie}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* 9. VRIJE OPEN VRAAG MET AI-VERBETERING */}
+                      {type === "ai_open" && (
+                        <div className="space-y-1.5">
+                          <textarea
+                            rows={3}
+                            value={gekozenAntwoorden[v.id] || ""}
+                            onChange={(e) =>
+                              setGekozenAntwoorden((prev) => ({
+                                ...prev,
+                                [v.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Formuleer je antwoord in je eigen woorden..."
+                            className="w-full p-3 border-2 border-violet-200 rounded-2xl focus:outline-none focus:border-violet-500 select-text text-sm"
+                          />
+                          <p className="text-xs text-violet-700 font-medium">
+                            ✨ Antwoord in je eigen woorden — je antwoord wordt
+                            inhoudelijk nagekeken.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <button
                 onClick={dienIn}
-                className="w-full bg-emerald-500 hover:bg-emerald-600 active:translate-y-0.5 text-white font-extrabold px-6 py-4 rounded-2xl border-b-4 border-emerald-700 transition cursor-pointer"
+                disabled={indienenBezig}
+                className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 active:translate-y-0.5 text-white font-extrabold px-6 py-4 rounded-2xl border-b-4 border-emerald-700 transition cursor-pointer"
               >
-                Antwoorden indienen & muntjes ophalen!
+                {indienenBezig
+                  ? "Even nakijken..."
+                  : "Antwoorden indienen & muntjes ophalen!"}
               </button>
             </section>
           </div>
         </div>
       )}
 
-      {/* STAP 4: RESULTAATSCHERM MET VERDIENDE MUNTJES */}
+      {/* STAP 4: RESULTAATSCHERM */}
       {stap === "resultaat" && leerling && (
         <div className="max-w-xl mx-auto bg-white p-8 rounded-3xl shadow-md border-2 border-amber-200 text-center">
           <div className="flex justify-center mb-4">
@@ -1225,7 +1608,7 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* WINKEL-MODAL MET CATEGORIEËN, SPULLETJES & ACHTERGRONDEN */}
+      {/* WINKEL-MODAL */}
       {winkelOpen && leerling && (
         <div
           onClick={() => setWinkelOpen(false)}
@@ -1235,7 +1618,6 @@ export default function LeesToolPage() {
             onClick={(e) => e.stopPropagation()}
             className="bg-[#FDF8EE] rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border-4 border-amber-300 p-6 sm:p-7"
           >
-            {/* Kop */}
             <div className="flex items-center justify-between border-b-2 border-amber-200/80 pb-4 mb-4 shrink-0">
               <div>
                 <h2 className="text-2xl font-extrabold">🛍️ De Schatkist</h2>
@@ -1257,7 +1639,6 @@ export default function LeesToolPage() {
               </div>
             </div>
 
-            {/* Live preview van mascotte + gekozen achtergrond */}
             <div className="bg-white rounded-3xl p-4 border-2 border-amber-200/80 flex items-center gap-4 mb-4 shrink-0">
               <MascotteAvatar
                 dier={leerling.mascotte_dier}
@@ -1282,7 +1663,6 @@ export default function LeesToolPage() {
               </div>
             </div>
 
-            {/* Categorie-tabs in de winkel */}
             <div className="flex flex-wrap gap-2 mb-4 shrink-0">
               {winkelCategorieen.map((cat) => (
                 <button
@@ -1300,7 +1680,6 @@ export default function LeesToolPage() {
               ))}
             </div>
 
-            {/* Scrollbare lijst met winkelitems */}
             <div className="overflow-y-auto pr-1 space-y-2.5 mb-4 flex-1">
               {gefilterdeWinkelItems.map((item) => {
                 const isGekocht = leerling.gekochte_items.includes(item.id);
@@ -1402,7 +1781,7 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* ZWEVENDE AI LEES-ASSISTENT MET MASCOTTE */}
+      {/* ZWEVENDE AI LEES-ASSISTENT */}
       {stap === "oefening" && oefening?.ai_toegestaan && leerling && (
         <>
           <button
