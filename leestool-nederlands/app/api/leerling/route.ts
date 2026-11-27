@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { controleerWachtwoordHash } from "@/utils/wachtwoord";
 
+const WINKEL_PRIJZEN: Record<string, number> = {
+  zonnebril: 25,
+};
+
 function getAdminClient() {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -10,11 +14,28 @@ function getAdminClient() {
   );
 }
 
+function formateerLeerlingProfiel(leerling: Record<string, unknown>) {
+  return {
+    id: leerling.id,
+    gebruikersnaam: leerling.gebruikersnaam,
+    volledige_naam: leerling.volledige_naam,
+    klas: leerling.klas,
+    muntjes: typeof leerling.muntjes === "number" ? leerling.muntjes : 0,
+    mascotte_dier: (leerling.mascotte_dier as string) || null,
+    mascotte_naam: (leerling.mascotte_naam as string) || "",
+    gekochte_items: Array.isArray(leerling.gekochte_items)
+      ? leerling.gekochte_items
+      : [],
+    actieve_items: Array.isArray(leerling.actieve_items)
+      ? leerling.actieve_items
+      : [],
+  };
+}
+
 async function haalOpdrachtenEnVoortgang(
   supabase: ReturnType<typeof getAdminClient>,
   leerlingId: string,
 ) {
-  // 1. Zoek alle leerkrachten die aan deze leerling gekoppeld zijn
   const { data: koppelingen } = await supabase
     .from("leerkracht_leerlingen")
     .select("leerkracht_id")
@@ -22,7 +43,6 @@ async function haalOpdrachtenEnVoortgang(
 
   const leerkrachtIds = (koppelingen || []).map((k) => k.leerkracht_id);
 
-  // 2. Haal enkel de opdrachten van die leerkrachten op (met vak & naam)
   const oefeningenPromise =
     leerkrachtIds.length > 0
       ? supabase
@@ -87,32 +107,197 @@ export async function POST(req: NextRequest) {
     );
 
     return NextResponse.json({
-      leerling: {
-        id: leerling.id,
-        gebruikersnaam: leerling.gebruikersnaam,
-        volledige_naam: leerling.volledige_naam,
-        klas: leerling.klas,
-      },
+      leerling: formateerLeerlingProfiel(leerling),
       oefeningen,
       resultaten,
     });
   }
 
-  // 2. DASHBOARD VERNIEUWEN VOOR INGELOGDE LEERLING
+  // 2. DASHBOARD & MUNTJES VERNIEUWEN VOOR INGELOGDE LEERLING
   if (body.actie === "voortgang") {
     const { leerling_id } = body;
     if (!leerling_id) {
       return NextResponse.json({ error: "Geen leerling-ID." }, { status: 400 });
     }
 
-    const { oefeningen, resultaten } = await haalOpdrachtenEnVoortgang(
-      supabase,
-      leerling_id,
-    );
-    return NextResponse.json({ oefeningen, resultaten });
+    const [{ data: leerling }, { oefeningen, resultaten }] = await Promise.all([
+      supabase.from("leerlingen").select("*").eq("id", leerling_id).single(),
+      haalOpdrachtenEnVoortgang(supabase, leerling_id),
+    ]);
+
+    return NextResponse.json({
+      leerling: leerling ? formateerLeerlingProfiel(leerling) : null,
+      oefeningen,
+      resultaten,
+    });
   }
 
-  // 3. RESULTAAT + INDIVIDUELE ANTWOORDEN OPSLAAN
+  // 3. STARTER-MASCOTTE KIEZEN
+  if (body.actie === "kies_mascotte") {
+    const { leerling_id, mascotte_dier, mascotte_naam } = body;
+    const geldigeDieren = ["hamster", "vos", "uil"];
+
+    if (
+      !leerling_id ||
+      !geldigeDieren.includes(mascotte_dier) ||
+      !mascotte_naam?.trim()
+    ) {
+      return NextResponse.json(
+        { error: "Kies een diertje en geef het een leuke naam." },
+        { status: 400 },
+      );
+    }
+
+    const { data: bijgewerkt, error } = await supabase
+      .from("leerlingen")
+      .update({
+        mascotte_dier,
+        mascotte_naam: mascotte_naam.trim().slice(0, 24),
+      })
+      .eq("id", leerling_id)
+      .select("*")
+      .single();
+
+    if (error || !bijgewerkt) {
+      return NextResponse.json(
+        { error: "Kon mascotte niet opslaan." },
+        { status: 500 },
+      );
+    }
+
+    return NextResponse.json({
+      leerling: formateerLeerlingProfiel(bijgewerkt),
+    });
+  }
+
+  // 4. ITEM KOPEN IN DE WINKEL
+  if (body.actie === "koop_item") {
+    const { leerling_id, item_id } = body;
+    const prijs = WINKEL_PRIJZEN[item_id];
+
+    if (!leerling_id || prijs === undefined) {
+      return NextResponse.json(
+        { error: "Ongeldig winkelitem." },
+        { status: 400 },
+      );
+    }
+
+    const { data: leerling, error: errL } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("id", leerling_id)
+      .single();
+
+    if (errL || !leerling) {
+      return NextResponse.json(
+        { error: "Leerling niet gevonden." },
+        { status: 404 },
+      );
+    }
+
+    const huidigeMuntjes =
+      typeof leerling.muntjes === "number" ? leerling.muntjes : 0;
+    const gekochte: string[] = Array.isArray(leerling.gekochte_items)
+      ? leerling.gekochte_items
+      : [];
+    const actieve: string[] = Array.isArray(leerling.actieve_items)
+      ? leerling.actieve_items
+      : [];
+
+    if (gekochte.includes(item_id)) {
+      return NextResponse.json(
+        { error: "Je hebt dit item al gekocht!" },
+        { status: 400 },
+      );
+    }
+
+    if (huidigeMuntjes < prijs) {
+      return NextResponse.json(
+        { error: `Je hebt nog ${prijs - huidigeMuntjes} muntjes extra nodig.` },
+        { status: 400 },
+      );
+    }
+
+    const nieuweGekochte = [...gekochte, item_id];
+    const nieuweActieve = actieve.includes(item_id)
+      ? actieve
+      : [...actieve, item_id];
+    const nieuweMuntjes = huidigeMuntjes - prijs;
+
+    const { data: bijgewerkt, error: errUpd } = await supabase
+      .from("leerlingen")
+      .update({
+        muntjes: nieuweMuntjes,
+        gekochte_items: nieuweGekochte,
+        actieve_items: nieuweActieve,
+      })
+      .eq("id", leerling_id)
+      .select("*")
+      .single();
+
+    if (errUpd || !bijgewerkt) {
+      return NextResponse.json({ error: "Aankoop mislukt." }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      leerling: formateerLeerlingProfiel(bijgewerkt),
+    });
+  }
+
+  // 5. GEKOCHT ITEM OP- OF AFZETTEN
+  if (body.actie === "toggle_item") {
+    const { leerling_id, item_id } = body;
+
+    const { data: leerling, error: errL } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("id", leerling_id)
+      .single();
+
+    if (errL || !leerling) {
+      return NextResponse.json(
+        { error: "Leerling niet gevonden." },
+        { status: 404 },
+      );
+    }
+
+    const gekochte: string[] = Array.isArray(leerling.gekochte_items)
+      ? leerling.gekochte_items
+      : [];
+    if (!gekochte.includes(item_id)) {
+      return NextResponse.json(
+        { error: "Je bezit dit item nog niet." },
+        { status: 400 },
+      );
+    }
+
+    const actieve: string[] = Array.isArray(leerling.actieve_items)
+      ? leerling.actieve_items
+      : [];
+    const nieuweActieve = actieve.includes(item_id)
+      ? actieve.filter((id) => id !== item_id)
+      : [...actieve, item_id];
+
+    const { data: bijgewerkt, error: errUpd } = await supabase
+      .from("leerlingen")
+      .update({ actieve_items: nieuweActieve })
+      .eq("id", leerling_id)
+      .select("*")
+      .single();
+
+    if (errUpd || !bijgewerkt) {
+      return NextResponse.json(
+        { error: "Kon outfit niet aanpassen." },
+        { status: 500 },
+      );
+    }
+
+    return NextResponse.json({
+      leerling: formateerLeerlingProfiel(bijgewerkt),
+    });
+  }
+
+  // 6. RESULTAAT OPSLAAN + MUNTJES BEREKENEN
   if (body.actie === "opslaan") {
     const {
       leerling_id,
@@ -125,7 +310,7 @@ export async function POST(req: NextRequest) {
 
     const { data: leerling, error: errL } = await supabase
       .from("leerlingen")
-      .select("id, volledige_naam, klas")
+      .select("*")
       .eq("id", leerling_id)
       .single();
 
@@ -134,6 +319,25 @@ export async function POST(req: NextRequest) {
         { error: "Leerlingaccount niet gevonden." },
         { status: 404 },
       );
+    }
+
+    // Controleer eerdere pogingen op deze oefening (om oneindig muntjes farmen te voorkomen)
+    const { data: eerderePogingen } = await supabase
+      .from("resultaten")
+      .select("score")
+      .eq("leerling_id", leerling_id)
+      .eq("oefening_id", oefening_id);
+
+    let verdiendeMuntjes = 0;
+    if (!eerderePogingen || eerderePogingen.length === 0) {
+      // Eerste keer gemaakt: 15 basis + 5 per juist antwoord + 10 focusbonus bij 0 tab-wissels
+      const focusBonus = tab_switches === 0 ? 10 : 0;
+      verdiendeMuntjes = 15 + score * 5 + focusBonus;
+    } else {
+      const vorigeBeste = Math.max(...eerderePogingen.map((p) => p.score));
+      if (score > vorigeBeste) {
+        verdiendeMuntjes = (score - vorigeBeste) * 5;
+      }
     }
 
     const { error: errIns } = await supabase.from("resultaten").insert([
@@ -153,7 +357,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: errIns.message }, { status: 500 });
     }
 
-    return NextResponse.json({ success: true });
+    const huidigeMuntjes =
+      typeof leerling.muntjes === "number" ? leerling.muntjes : 0;
+    const nieuweMuntjes = huidigeMuntjes + verdiendeMuntjes;
+
+    const { data: bijgewerkt } = await supabase
+      .from("leerlingen")
+      .update({ muntjes: nieuweMuntjes })
+      .eq("id", leerling.id)
+      .select("*")
+      .single();
+
+    return NextResponse.json({
+      success: true,
+      verdiende_muntjes: verdiendeMuntjes,
+      leerling: bijgewerkt
+        ? formateerLeerlingProfiel(bijgewerkt)
+        : formateerLeerlingProfiel(leerling),
+    });
   }
 
   return NextResponse.json({ error: "Ongeldige actie." }, { status: 400 });
