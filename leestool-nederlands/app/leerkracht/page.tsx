@@ -197,6 +197,8 @@ export default function LeerkrachtPage() {
   const [llKlasFilter, setLlKlasFilter] = useState("Alle");
   const [teKoppelenKlas, setTeKoppelenKlas] = useState("");
   const [teKoppelenLeerlingId, setTeKoppelenLeerlingId] = useState("");
+  const [csvTekst, setCsvTekst] = useState("");
+  const [bulkVoortgang, setBulkVoortgang] = useState("");
 
   // Herstel sessie indien al aangemeld
   useEffect(() => {
@@ -884,6 +886,126 @@ export default function LeerkrachtPage() {
     } else {
       setLlMelding({ type: "fout", tekst: data.error || "Koppelen mislukt." });
     }
+  }
+
+  async function verwerkCsvLijst(ruweTekst: string) {
+    setLlMelding(null);
+    setBulkVoortgang("");
+
+    const regels = ruweTekst
+      .split(/\r?\n/)
+      .map((r) => r.trim())
+      .filter(Boolean);
+
+    const teImporteren: {
+      volledige_naam: string;
+      gebruikersnaam?: string;
+      klas: string;
+      wachtwoord: string;
+    }[] = [];
+
+    for (const regel of regels) {
+      // Ondersteunt puntkomma (;), komma (,) en tabs (rechtstreeks plakken vanuit Excel/Smartschool)
+      const kolommen = regel
+        .split(/[;\t,]/)
+        .map((k) => k.trim().replace(/^"|"$/g, ""));
+      if (kolommen.length < 3) continue;
+
+      // Sla eventuele koprij over
+      const eersteKolom = kolommen[0].toLowerCase();
+      if (
+        eersteKolom === "naam" ||
+        eersteKolom === "volledige naam" ||
+        eersteKolom === "leerling"
+      ) {
+        continue;
+      }
+
+      if (kolommen.length >= 4) {
+        // Formaat: Volledige naam ; Gebruikersnaam ; Klas ; Wachtwoord
+        teImporteren.push({
+          volledige_naam: kolommen[0],
+          gebruikersnaam: kolommen[1],
+          klas: kolommen[2],
+          wachtwoord: kolommen[3],
+        });
+      } else {
+        // Formaat: Volledige naam ; Klas ; Wachtwoord (gebruikersnaam wordt automatisch gemaakt)
+        teImporteren.push({
+          volledige_naam: kolommen[0],
+          klas: kolommen[1],
+          wachtwoord: kolommen[2],
+        });
+      }
+    }
+
+    if (teImporteren.length === 0) {
+      setLlMelding({
+        type: "fout",
+        tekst:
+          "Geen geldige regels gevonden. Gebruik per regel: Naam ; Klas ; Wachtwoord",
+      });
+      return;
+    }
+
+    setLlOpslaanLaden(true);
+    let totaalNieuw = 0;
+    let totaalGekoppeld = 0;
+    const batchGrootte = 50;
+
+    for (let i = 0; i < teImporteren.length; i += batchGrootte) {
+      const batch = teImporteren.slice(i, i + batchGrootte);
+      setBulkVoortgang(
+        `Bezig met verwerken: ${Math.min(i + batchGrootte, teImporteren.length)} / ${teImporteren.length} leerlingen...`,
+      );
+
+      const res = await fetch("/api/leerkracht/leerlingen", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-leerkracht-token": token,
+        },
+        body: JSON.stringify({
+          actie: "bulk_import",
+          leerlingen: batch,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setLlOpslaanLaden(false);
+        setBulkVoortgang("");
+        setLlMelding({
+          type: "fout",
+          tekst: data.error || "Fout tijdens bulk-import.",
+        });
+        return;
+      }
+
+      totaalNieuw += data.nieuwAantal || 0;
+      totaalGekoppeld += data.gekoppeldAantal || 0;
+    }
+
+    setLlOpslaanLaden(false);
+    setBulkVoortgang("");
+    setCsvTekst("");
+    setLlMelding({
+      type: "ok",
+      tekst: `Klaar! ${totaalGekoppeld} leerlingen gekoppeld aan jouw profiel (${totaalNieuw} nieuwe schoolaccounts aangemaakt, bestaande accounts hergebruikt).`,
+    });
+    await laadGegevens(token);
+  }
+
+  function handleCsvBestandUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const bestand = e.target.files?.[0];
+    if (!bestand) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const inhoud = String(ev.target?.result || "");
+      setCsvTekst(inhoud);
+    };
+    reader.readAsText(bestand, "UTF-8");
+    e.target.value = "";
   }
 
   async function handleKoppelEnkeleLeerling() {
@@ -2205,67 +2327,142 @@ export default function LeerkrachtPage() {
         {/* TAB 3: MIJN LEERLINGEN & GROEPEN */}
         {actieveTab === "leerlingen" && (
           <div className="space-y-8">
+            {/* 1. Bestaande schoolklassen in 1 klik koppelen (voor alle 90 collega's) */}
             {overigeLeerlingen.length > 0 && (
               <div className="bg-indigo-50/70 p-6 rounded-2xl border border-indigo-200 space-y-4">
                 <div>
                   <h2 className="text-lg font-bold text-indigo-950">
-                    Bestaande klasgroep of leerling koppelen
+                    1. Schoolklassen aan jouw vakken koppelen (1 klik)
                   </h2>
                   <p className="text-xs text-indigo-800">
-                    Heeft een collega deze leerlingen al aangemaakt? Koppel ze
-                    hier aan jouw groep zodat ze ook jouw opdrachten zien.
+                    Deze klassen staan al in de schoollijst. Klik op een klas om
+                    alle leerlingen van die klas meteen aan jouw dashboard te
+                    koppelen (zonder dubbele accounts).
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex gap-2">
-                    <select
-                      value={teKoppelenKlas}
-                      onChange={(e) => setTeKoppelenKlas(e.target.value)}
-                      className="flex-1 p-2.5 border border-indigo-300 rounded-lg text-sm bg-white"
-                    >
-                      <option value="">Kies een klasgroep...</option>
-                      {beschikbareKlassenOmTeKoppelen.map((k) => (
-                        <option key={k} value={k}>
-                          Klas {k}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={handleKoppelKlas}
-                      disabled={!teKoppelenKlas || llOpslaanLaden}
-                      className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg cursor-pointer"
-                    >
-                      Koppel klas
-                    </button>
-                  </div>
+                <div className="flex flex-wrap gap-2">
+                  {beschikbareKlassenOmTeKoppelen.sort().map((k) => {
+                    const aantalInKlas = overigeLeerlingen.filter(
+                      (l) => l.klas === k,
+                    ).length;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        disabled={llOpslaanLaden}
+                        onClick={async () => {
+                          setLlMelding(null);
+                          setLlOpslaanLaden(true);
+                          const res = await fetch(
+                            "/api/leerkracht/leerlingen",
+                            {
+                              method: "POST",
+                              headers: {
+                                "Content-Type": "application/json",
+                                "x-leerkracht-token": token,
+                              },
+                              body: JSON.stringify({
+                                actie: "koppel_klas",
+                                klas: k,
+                              }),
+                            },
+                          );
+                          const data = await res.json();
+                          setLlOpslaanLaden(false);
+                          if (res.ok) {
+                            setLlMelding({
+                              type: "ok",
+                              tekst: `Klas ${k} (${data.aantal} leerlingen) is aan jouw profiel gekoppeld!`,
+                            });
+                            await laadGegevens(token);
+                          }
+                        }}
+                        className="bg-white hover:bg-indigo-600 hover:text-white text-indigo-900 border border-indigo-300 text-xs font-bold px-3.5 py-2 rounded-xl transition cursor-pointer"
+                      >
+                        + Klas {k} ({aantalInKlas} lln)
+                      </button>
+                    );
+                  })}
+                </div>
 
-                  <div className="flex gap-2">
-                    <select
-                      value={teKoppelenLeerlingId}
-                      onChange={(e) => setTeKoppelenLeerlingId(e.target.value)}
-                      className="flex-1 p-2.5 border border-indigo-300 rounded-lg text-sm bg-white"
-                    >
-                      <option value="">Of kies één leerling...</option>
-                      {overigeLeerlingen.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.volledige_naam} ({l.klas})
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={handleKoppelEnkeleLeerling}
-                      disabled={!teKoppelenLeerlingId || llOpslaanLaden}
-                      className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg cursor-pointer"
-                    >
-                      Koppelen
-                    </button>
-                  </div>
+                <div className="flex gap-2 max-w-md pt-1">
+                  <select
+                    value={teKoppelenLeerlingId}
+                    onChange={(e) => setTeKoppelenLeerlingId(e.target.value)}
+                    className="flex-1 p-2 border border-indigo-300 rounded-lg text-xs bg-white"
+                  >
+                    <option value="">Of koppel één losse leerling...</option>
+                    {overigeLeerlingen.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.volledige_naam} ({l.klas})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleKoppelEnkeleLeerling}
+                    disabled={!teKoppelenLeerlingId || llOpslaanLaden}
+                    className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg cursor-pointer"
+                  >
+                    Koppelen
+                  </button>
                 </div>
               </div>
             )}
+
+            {/* 2. Hele klas of schoollijst importeren via Excel / CSV */}
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold">
+                    2. Hele klas of schoollijst importeren (Excel / CSV)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Kopieer kolommen uit Excel/Smartschool of upload een
+                    CSV-bestand met per regel:{" "}
+                    <code className="bg-slate-100 px-1.5 py-0.5 rounded">
+                      Volledige naam ; Klas ; Wachtwoord
+                    </code>
+                  </p>
+                </div>
+
+                <label className="inline-block bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-lg cursor-pointer self-start">
+                  📂 Kies .csv bestand
+                  <input
+                    type="file"
+                    accept=".csv,.txt"
+                    onChange={handleCsvBestandUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              <textarea
+                rows={5}
+                value={csvTekst}
+                onChange={(e) => setCsvTekst(e.target.value)}
+                placeholder={`Lotte Peeters ; 2A1 ; Lezen2026\nMilan Janssens ; 2A1 ; Lezen2026\nNoor El Idrissi ; 8A1 ; Lezen2026`}
+                className="w-full p-3 border border-slate-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+
+              {bulkVoortgang && (
+                <p className="text-xs font-bold text-indigo-700">
+                  {bulkVoortgang}
+                </p>
+              )}
+
+              <button
+                type="button"
+                disabled={!csvTekst.trim() || llOpslaanLaden}
+                onClick={() => verwerkCsvLijst(csvTekst)}
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2.5 rounded-lg transition cursor-pointer"
+              >
+                {llOpslaanLaden
+                  ? "Bezig met importeren..."
+                  : "Importeer & koppel leerlingen"}
+              </button>
+            </div>
 
             <form
               onSubmit={handleLeerlingAanmaken}
