@@ -1,183 +1,456 @@
-"use client";
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { controleerWachtwoordHash } from "@/utils/wachtwoord";
 
-interface MascotteAvatarProps {
-  dier: string | null;
-  actieveItems?: string[];
-  grootte?: "klein" | "middel" | "groot";
+const WINKEL_PRIJZEN: Record<string, number> = {
+  // Brillen & Hoeden
+  leesbril: 20,
+  zonnebril: 25,
+  headset: 40,
+  tovenaarshoed: 45,
+  kroon: 60,
+  // Spulletjes voor erbij
+  plantje: 15,
+  boek: 20,
+  boba: 30,
+  controller: 35,
+  // Achtergronden
+  bg_strand: 30,
+  bg_bos: 35,
+  bg_bib: 40,
+  bg_ruimte: 50,
+};
+
+const BRIL_ITEMS = ["zonnebril", "leesbril"];
+const HOED_ITEMS = ["kroon", "tovenaarshoed", "headset"];
+const VOORWERP_ITEMS = ["boek", "controller", "boba", "plantje"];
+
+function berekenNieuweActieveItems(
+  huidigeActieve: string[],
+  itemId: string,
+  forceerAan: boolean,
+): string[] {
+  const isAlActief = huidigeActieve.includes(itemId);
+  if (!forceerAan && isAlActief) {
+    return huidigeActieve.filter((id) => id !== itemId);
+  }
+
+  let gefilterd = [...huidigeActieve];
+
+  if (itemId.startsWith("bg_")) {
+    gefilterd = gefilterd.filter((id) => !id.startsWith("bg_"));
+  } else if (BRIL_ITEMS.includes(itemId)) {
+    gefilterd = gefilterd.filter((id) => !BRIL_ITEMS.includes(id));
+  } else if (HOED_ITEMS.includes(itemId)) {
+    gefilterd = gefilterd.filter((id) => !HOED_ITEMS.includes(id));
+  } else if (VOORWERP_ITEMS.includes(itemId)) {
+    gefilterd = gefilterd.filter((id) => !VOORWERP_ITEMS.includes(id));
+  }
+
+  return gefilterd.includes(itemId) ? gefilterd : [...gefilterd, itemId];
 }
 
-export default function MascotteAvatar({
-  dier,
-  actieveItems = [],
-  grootte = "middel",
-}: MascotteAvatarProps) {
-  const heeftZonnebril = actieveItems.includes("zonnebril");
-
-  const afmetingKlasse =
-    grootte === "klein"
-      ? "w-12 h-12"
-      : grootte === "groot"
-        ? "w-36 h-36"
-        : "w-24 h-24";
-
-  const gekozenDier = dier || "hamster";
-
-  return (
-    <div
-      className={`relative ${afmetingKlasse} rounded-3xl bg-gradient-to-b from-sky-100 to-emerald-100 border-4 border-white shadow-md flex items-center justify-center overflow-hidden shrink-0 select-none`}
-    >
-      {/* Subtiele grond & zonnetje op de achtergrond */}
-      <div className="absolute bottom-0 inset-x-0 h-1/4 bg-emerald-300/60 rounded-b-2xl" />
-      <div className="absolute top-2 right-2 w-3 h-3 rounded-full bg-amber-300/80" />
-
-      {/* LAAG 1: Het diertje (placeholder SVG) */}
-      <svg viewBox="0 0 200 200" className="relative w-full h-full z-10">
-        {gekozenDier === "vos" && (
-          <g>
-            {/* Oren */}
-            <polygon points="45,75 62,25 90,62" fill="#EA580C" />
-            <polygon points="54,68 64,37 82,60" fill="#FED7AA" />
-            <polygon points="155,75 138,25 110,62" fill="#EA580C" />
-            <polygon points="146,68 136,37 118,60" fill="#FED7AA" />
-            {/* Lichaam & kop */}
-            <ellipse cx="100" cy="158" rx="42" ry="34" fill="#EA580C" />
-            <ellipse cx="100" cy="162" rx="22" ry="24" fill="#FFF7ED" />
-            <circle cx="100" cy="102" r="52" fill="#F97316" />
-            {/* Witte wangen */}
-            <path
-              d="M48,104 Q72,102 100,120 Q128,102 152,104 Q146,148 100,152 Q54,148 48,104 Z"
-              fill="#FFF7ED"
-            />
-            {/* Ogen, neus & glimlach */}
-            <circle cx="78" cy="96" r="7" fill="#1E293B" />
-            <circle cx="76" cy="93" r="2.5" fill="#FFFFFF" />
-            <circle cx="122" cy="96" r="7" fill="#1E293B" />
-            <circle cx="120" cy="93" r="2.5" fill="#FFFFFF" />
-            <ellipse cx="100" cy="113" rx="8" ry="6" fill="#1E293B" />
-            <path
-              d="M90,123 Q100,132 110,123"
-              stroke="#1E293B"
-              strokeWidth="4"
-              strokeLinecap="round"
-              fill="none"
-            />
-          </g>
-        )}
-
-        {gekozenDier === "uil" && (
-          <g>
-            {/* Oorpluimpjes */}
-            <polygon points="52,62 64,30 85,55" fill="#6D28D9" />
-            <polygon points="148,62 136,30 115,55" fill="#6D28D9" />
-            {/* Lichaam & vleugels */}
-            <ellipse cx="100" cy="152" rx="46" ry="38" fill="#7C3AED" />
-            <ellipse cx="100" cy="156" rx="28" ry="28" fill="#EDE9FE" />
-            <ellipse
-              cx="52"
-              cy="148"
-              rx="14"
-              ry="26"
-              transform="rotate(15 52 148)"
-              fill="#5B21B6"
-            />
-            <ellipse
-              cx="148"
-              cy="148"
-              rx="14"
-              ry="26"
-              transform="rotate(-15 148 148)"
-              fill="#5B21B6"
-            />
-            {/* Kop & grote oogkringen */}
-            <circle cx="100" cy="98" r="50" fill="#8B5CF6" />
-            <circle cx="78" cy="96" r="21" fill="#FEF3C7" />
-            <circle cx="122" cy="96" r="21" fill="#FEF3C7" />
-            {/* Ogen & snavel */}
-            <circle cx="78" cy="96" r="8" fill="#1E293B" />
-            <circle cx="75" cy="93" r="3" fill="#FFFFFF" />
-            <circle cx="122" cy="96" r="8" fill="#1E293B" />
-            <circle cx="119" cy="93" r="3" fill="#FFFFFF" />
-            <polygon points="93,108 107,108 100,122" fill="#F59E0B" />
-          </g>
-        )}
-
-        {gekozenDier === "hamster" && (
-          <g>
-            {/* Oortjes */}
-            <circle cx="60" cy="58" r="18" fill="#D97706" />
-            <circle cx="60" cy="58" r="10" fill="#FBCFE8" />
-            <circle cx="140" cy="58" r="18" fill="#D97706" />
-            <circle cx="140" cy="58" r="10" fill="#FBCFE8" />
-            {/* Lichaam */}
-            <ellipse cx="100" cy="156" rx="44" ry="35" fill="#F59E0B" />
-            <ellipse cx="100" cy="160" rx="26" ry="25" fill="#FEF3C7" />
-            {/* Bolle hamsterkop & wangetjes */}
-            <ellipse cx="100" cy="105" rx="55" ry="48" fill="#FBBF24" />
-            <circle cx="66" cy="114" r="13" fill="#F9A8D4" opacity="0.75" />
-            <circle cx="134" cy="114" r="13" fill="#F9A8D4" opacity="0.75" />
-            {/* Ogen, neusje & snorharen */}
-            <circle cx="78" cy="96" r="7.5" fill="#1E293B" />
-            <circle cx="75.5" cy="93.5" r="2.5" fill="#FFFFFF" />
-            <circle cx="122" cy="96" r="7.5" fill="#1E293B" />
-            <circle cx="119.5" cy="93.5" r="2.5" fill="#FFFFFF" />
-            <ellipse cx="100" cy="109" rx="6" ry="4.5" fill="#EC4899" />
-            <path
-              d="M91,118 Q100,126 109,118"
-              stroke="#1E293B"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              fill="none"
-            />
-          </g>
-        )}
-
-        {/* LAAG 2: Coole Zonnebril (verschijnt zodra de leerling hem koopt en opzet) */}
-        {heeftZonnebril && (
-          <g>
-            {/* Montuur & pootjes */}
-            <line
-              x1="44"
-              y1="88"
-              x2="56"
-              y2="91"
-              stroke="#0F172A"
-              strokeWidth="5"
-              strokeLinecap="round"
-            />
-            <line
-              x1="156"
-              y1="88"
-              x2="144"
-              y2="91"
-              stroke="#0F172A"
-              strokeWidth="5"
-              strokeLinecap="round"
-            />
-            <rect x="54" y="81" width="40" height="26" rx="7" fill="#0F172A" />
-            <rect x="106" y="81" width="40" height="26" rx="7" fill="#0F172A" />
-            <rect x="92" y="86" width="16" height="5" rx="2" fill="#0F172A" />
-            {/* Glansstreepjes op de glazen */}
-            <line
-              x1="61"
-              y1="87"
-              x2="69"
-              y2="101"
-              stroke="#38BDF8"
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-            <line
-              x1="113"
-              y1="87"
-              x2="121"
-              y2="101"
-              stroke="#38BDF8"
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-          </g>
-        )}
-      </svg>
-    </div>
+function getAdminClient() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SECRET_KEY!,
+    { auth: { persistSession: false } },
   );
+}
+
+function formateerLeerlingProfiel(leerling: Record<string, unknown>) {
+  return {
+    id: leerling.id,
+    gebruikersnaam: leerling.gebruikersnaam,
+    volledige_naam: leerling.volledige_naam,
+    klas: leerling.klas,
+    muntjes: typeof leerling.muntjes === "number" ? leerling.muntjes : 0,
+    mascotte_dier: (leerling.mascotte_dier as string) || null,
+    mascotte_naam: (leerling.mascotte_naam as string) || "",
+    gekochte_items: Array.isArray(leerling.gekochte_items)
+      ? leerling.gekochte_items
+      : [],
+    actieve_items: Array.isArray(leerling.actieve_items)
+      ? leerling.actieve_items
+      : [],
+  };
+}
+
+function isOefeningVoorLeerling(
+  doelgroepen: unknown,
+  leerlingKlas: string,
+): boolean {
+  if (!Array.isArray(doelgroepen) || doelgroepen.length === 0) {
+    return true;
+  }
+
+  const propereKlas = (leerlingKlas || "").trim().toLowerCase();
+  const jaarMatch = propereKlas.match(/^(\d+)/);
+  const leerlingJaar = jaarMatch ? jaarMatch[1] : null;
+
+  return doelgroepen.some((doel) => {
+    if (typeof doel !== "string") return false;
+    if (doel.startsWith("klas:")) {
+      return doel.slice(5).trim().toLowerCase() === propereKlas;
+    }
+    if (doel.startsWith("jaar:")) {
+      return leerlingJaar !== null && doel.slice(5).trim() === leerlingJaar;
+    }
+    return false;
+  });
+}
+
+async function haalOpdrachtenEnVoortgang(
+  supabase: ReturnType<typeof getAdminClient>,
+  leerlingId: string,
+  leerlingKlas: string,
+) {
+  const { data: koppelingen } = await supabase
+    .from("leerkracht_leerlingen")
+    .select("leerkracht_id")
+    .eq("leerling_id", leerlingId);
+
+  const leerkrachtIds = (koppelingen || []).map((k) => k.leerkracht_id);
+
+  const oefeningenPromise =
+    leerkrachtIds.length > 0
+      ? supabase
+          .from("oefeningen")
+          .select("*, leerkrachten(id, volledige_naam, vak)")
+          .in("leerkracht_id", leerkrachtIds)
+          .order("aangemaakt_op", { ascending: false })
+      : Promise.resolve({ data: [] });
+
+  const resultatenPromise = supabase
+    .from("resultaten")
+    .select("oefening_id, score, totaal")
+    .eq("leerling_id", leerlingId);
+
+  const [{ data: alleOefeningen }, { data: resultaten }] = await Promise.all([
+    oefeningenPromise,
+    resultatenPromise,
+  ]);
+
+  const gefilterdeOefeningen = (alleOefeningen || []).filter((o) =>
+    isOefeningVoorLeerling(o.doelgroepen, leerlingKlas),
+  );
+
+  return {
+    oefeningen: gefilterdeOefeningen,
+    resultaten: resultaten || [],
+  };
+}
+
+export async function POST(req: NextRequest) {
+  const body = await req.json();
+  const supabase = getAdminClient();
+
+  // 1. INLOGGEN ALS LEERLING
+  if (body.actie === "login") {
+    const gebruikersnaam = body.gebruikersnaam?.trim().toLowerCase();
+    const wachtwoord = body.wachtwoord;
+
+    if (!gebruikersnaam || !wachtwoord) {
+      return NextResponse.json(
+        { error: "Vul je gebruikersnaam en wachtwoord in." },
+        { status: 400 },
+      );
+    }
+
+    const { data: leerling, error } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("gebruikersnaam", gebruikersnaam)
+      .single();
+
+    if (
+      error ||
+      !leerling ||
+      !controleerWachtwoordHash(wachtwoord, leerling.wachtwoord_hash)
+    ) {
+      return NextResponse.json(
+        { error: "Onjuiste gebruikersnaam of wachtwoord." },
+        { status: 401 },
+      );
+    }
+
+    const { oefeningen, resultaten } = await haalOpdrachtenEnVoortgang(
+      supabase,
+      leerling.id,
+      leerling.klas || "",
+    );
+
+    return NextResponse.json({
+      leerling: formateerLeerlingProfiel(leerling),
+      oefeningen,
+      resultaten,
+    });
+  }
+
+  // 2. DASHBOARD & MUNTJES VERNIEUWEN VOOR INGELOGDE LEERLING
+  if (body.actie === "voortgang") {
+    const { leerling_id } = body;
+    if (!leerling_id) {
+      return NextResponse.json({ error: "Geen leerling-ID." }, { status: 400 });
+    }
+
+    const { data: leerling } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("id", leerling_id)
+      .single();
+
+    const { oefeningen, resultaten } = await haalOpdrachtenEnVoortgang(
+      supabase,
+      leerling_id,
+      leerling?.klas || "",
+    );
+
+    return NextResponse.json({
+      leerling: leerling ? formateerLeerlingProfiel(leerling) : null,
+      oefeningen,
+      resultaten,
+    });
+  }
+
+  // 3. STARTER-MASCOTTE KIEZEN
+  if (body.actie === "kies_mascotte") {
+    const { leerling_id, mascotte_dier, mascotte_naam } = body;
+    const geldigeDieren = ["hamster", "vos", "uil", "kat", "panda", "kikker"];
+
+    if (
+      !leerling_id ||
+      !geldigeDieren.includes(mascotte_dier) ||
+      !mascotte_naam?.trim()
+    ) {
+      return NextResponse.json(
+        { error: "Kies een diertje en geef het een leuke naam." },
+        { status: 400 },
+      );
+    }
+
+    const { data: bijgewerkt, error } = await supabase
+      .from("leerlingen")
+      .update({
+        mascotte_dier,
+        mascotte_naam: mascotte_naam.trim().slice(0, 24),
+      })
+      .eq("id", leerling_id)
+      .select("*")
+      .single();
+
+    if (error || !bijgewerkt) {
+      return NextResponse.json(
+        { error: "Kon mascotte niet opslaan." },
+        { status: 500 },
+      );
+    }
+
+    return NextResponse.json({
+      leerling: formateerLeerlingProfiel(bijgewerkt),
+    });
+  }
+
+  // 4. ITEM KOPEN IN DE WINKEL
+  if (body.actie === "koop_item") {
+    const { leerling_id, item_id } = body;
+    const prijs = WINKEL_PRIJZEN[item_id];
+
+    if (!leerling_id || prijs === undefined) {
+      return NextResponse.json(
+        { error: "Ongeldig winkelitem." },
+        { status: 400 },
+      );
+    }
+
+    const { data: leerling, error: errL } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("id", leerling_id)
+      .single();
+
+    if (errL || !leerling) {
+      return NextResponse.json(
+        { error: "Leerling niet gevonden." },
+        { status: 404 },
+      );
+    }
+
+    const huidigeMuntjes =
+      typeof leerling.muntjes === "number" ? leerling.muntjes : 0;
+    const gekochte: string[] = Array.isArray(leerling.gekochte_items)
+      ? leerling.gekochte_items
+      : [];
+    const actieve: string[] = Array.isArray(leerling.actieve_items)
+      ? leerling.actieve_items
+      : [];
+
+    if (gekochte.includes(item_id)) {
+      return NextResponse.json(
+        { error: "Je hebt dit item al gekocht!" },
+        { status: 400 },
+      );
+    }
+
+    if (huidigeMuntjes < prijs) {
+      return NextResponse.json(
+        { error: `Je hebt nog ${prijs - huidigeMuntjes} muntjes extra nodig.` },
+        { status: 400 },
+      );
+    }
+
+    const nieuweGekochte = [...gekochte, item_id];
+    const nieuweActieve = berekenNieuweActieveItems(actieve, item_id, true);
+    const nieuweMuntjes = huidigeMuntjes - prijs;
+
+    const { data: bijgewerkt, error: errUpd } = await supabase
+      .from("leerlingen")
+      .update({
+        muntjes: nieuweMuntjes,
+        gekochte_items: nieuweGekochte,
+        actieve_items: nieuweActieve,
+      })
+      .eq("id", leerling_id)
+      .select("*")
+      .single();
+
+    if (errUpd || !bijgewerkt) {
+      return NextResponse.json({ error: "Aankoop mislukt." }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      leerling: formateerLeerlingProfiel(bijgewerkt),
+    });
+  }
+
+  // 5. GEKOCHT ITEM AAN- OF UITZETTEN
+  if (body.actie === "toggle_item") {
+    const { leerling_id, item_id } = body;
+
+    const { data: leerling, error: errL } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("id", leerling_id)
+      .single();
+
+    if (errL || !leerling) {
+      return NextResponse.json(
+        { error: "Leerling niet gevonden." },
+        { status: 404 },
+      );
+    }
+
+    const gekochte: string[] = Array.isArray(leerling.gekochte_items)
+      ? leerling.gekochte_items
+      : [];
+    if (!gekochte.includes(item_id)) {
+      return NextResponse.json(
+        { error: "Je bezit dit item nog niet." },
+        { status: 400 },
+      );
+    }
+
+    const actieve: string[] = Array.isArray(leerling.actieve_items)
+      ? leerling.actieve_items
+      : [];
+    const nieuweActieve = berekenNieuweActieveItems(actieve, item_id, false);
+
+    const { data: bijgewerkt, error: errUpd } = await supabase
+      .from("leerlingen")
+      .update({ actieve_items: nieuweActieve })
+      .eq("id", leerling_id)
+      .select("*")
+      .single();
+
+    if (errUpd || !bijgewerkt) {
+      return NextResponse.json(
+        { error: "Kon outfit niet aanpassen." },
+        { status: 500 },
+      );
+    }
+
+    return NextResponse.json({
+      leerling: formateerLeerlingProfiel(bijgewerkt),
+    });
+  }
+
+  // 6. RESULTAAT OPSLAAN + MUNTJES BEREKENEN
+  if (body.actie === "opslaan") {
+    const {
+      leerling_id,
+      oefening_id,
+      score,
+      totaal,
+      tab_switches,
+      antwoorden,
+    } = body;
+
+    const { data: leerling, error: errL } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("id", leerling_id)
+      .single();
+
+    if (errL || !leerling) {
+      return NextResponse.json(
+        { error: "Leerlingaccount niet gevonden." },
+        { status: 404 },
+      );
+    }
+
+    const { data: eerderePogingen } = await supabase
+      .from("resultaten")
+      .select("score")
+      .eq("leerling_id", leerling_id)
+      .eq("oefening_id", oefening_id);
+
+    let verdiendeMuntjes = 0;
+    if (!eerderePogingen || eerderePogingen.length === 0) {
+      const focusBonus = tab_switches === 0 ? 10 : 0;
+      verdiendeMuntjes = 15 + score * 5 + focusBonus;
+    } else {
+      const vorigeBeste = Math.max(...eerderePogingen.map((p) => p.score));
+      if (score > vorigeBeste) {
+        verdiendeMuntjes = (score - vorigeBeste) * 5;
+      }
+    }
+
+    const { error: errIns } = await supabase.from("resultaten").insert([
+      {
+        leerling_id: leerling.id,
+        leerling_naam: leerling.volledige_naam,
+        klas: leerling.klas,
+        oefening_id,
+        score,
+        totaal,
+        tab_switches,
+        antwoorden: Array.isArray(antwoorden) ? antwoorden : [],
+      },
+    ]);
+
+    if (errIns) {
+      return NextResponse.json({ error: errIns.message }, { status: 500 });
+    }
+
+    const huidigeMuntjes =
+      typeof leerling.muntjes === "number" ? leerling.muntjes : 0;
+    const nieuweMuntjes = huidigeMuntjes + verdiendeMuntjes;
+
+    const { data: bijgewerkt } = await supabase
+      .from("leerlingen")
+      .update({ muntjes: nieuweMuntjes })
+      .eq("id", leerling.id)
+      .select("*")
+      .single();
+
+    return NextResponse.json({
+      success: true,
+      verdiende_muntjes: verdiendeMuntjes,
+      leerling: bijgewerkt
+        ? formateerLeerlingProfiel(bijgewerkt)
+        : formateerLeerlingProfiel(leerling),
+    });
+  }
+
+  return NextResponse.json({ error: "Ongeldige actie." }, { status: 400 });
 }

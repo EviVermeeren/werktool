@@ -45,7 +45,27 @@ interface VoortgangItem {
   totaal: number;
 }
 
-const STARTER_DIEREN = [
+type StarterDierId = "hamster" | "vos" | "uil" | "kat" | "panda" | "kikker";
+type WinkelCategorie =
+  | "Alles"
+  | "Brillen & Hoeden"
+  | "Spulletjes"
+  | "Achtergronden";
+
+interface WinkelItem {
+  id: string;
+  naam: string;
+  prijs: number;
+  categorie: Exclude<WinkelCategorie, "Alles">;
+  icoon: string;
+  beschrijving: string;
+}
+
+const STARTER_DIEREN: {
+  id: StarterDierId;
+  titel: string;
+  omschrijving: string;
+}[] = [
   {
     id: "hamster",
     titel: "Snuffel de Hamster",
@@ -61,14 +81,130 @@ const STARTER_DIEREN = [
     titel: "Ollie de Uil",
     omschrijving: "Wijze speurneus die elke moeilijke zin doorziet.",
   },
+  {
+    id: "kat",
+    titel: "Milo de Kat",
+    omschrijving: "Kalm, oplettend en altijd op zoek naar verbanden.",
+  },
+  {
+    id: "panda",
+    titel: "Pip de Panda",
+    omschrijving: "Relaxte lezer die rustig elk hoofdstuk uitpluist.",
+  },
+  {
+    id: "kikker",
+    titel: "Kiko de Kikker",
+    omschrijving: "Springt vrolijk door elk nieuw onderwerp heen.",
+  },
 ];
 
-const WINKEL_ITEMS = [
+const WINKEL_ITEMS: WinkelItem[] = [
+  // Brillen & Hoeden
+  {
+    id: "leesbril",
+    naam: "Slimme Leesbril",
+    prijs: 20,
+    categorie: "Brillen & Hoeden",
+    icoon: "🤓",
+    beschrijving: "Een ronde gouden bril voor echte boekenwurmen.",
+  },
   {
     id: "zonnebril",
     naam: "Coole Zonnebril",
     prijs: 25,
+    categorie: "Brillen & Hoeden",
+    icoon: "🕶️",
     beschrijving: "Een hippe zwarte zonnebril voor jouw leesmaatje.",
+  },
+  {
+    id: "headset",
+    naam: "Gaming Headset",
+    prijs: 40,
+    categorie: "Brillen & Hoeden",
+    icoon: "🎧",
+    beschrijving: "Stoere koptelefoon met microfoon voor maximale focus.",
+  },
+  {
+    id: "tovenaarshoed",
+    naam: "Tovenaarshoed",
+    prijs: 45,
+    categorie: "Brillen & Hoeden",
+    icoon: "🧙",
+    beschrijving: "Een magische paarse punthoed met gouden sterren.",
+  },
+  {
+    id: "kroon",
+    naam: "Gouden Kroon",
+    prijs: 60,
+    categorie: "Brillen & Hoeden",
+    icoon: "👑",
+    beschrijving: "Voor de allergrootste leeskoning of -koningin.",
+  },
+  // Spulletjes voor erbij
+  {
+    id: "plantje",
+    naam: "Geluksplantje",
+    prijs: 15,
+    categorie: "Spulletjes",
+    icoon: "🌱",
+    beschrijving: "Een vrolijk groen plantje in een terracotta potje.",
+  },
+  {
+    id: "boek",
+    naam: "Stapel Boeken",
+    prijs: 20,
+    categorie: "Spulletjes",
+    icoon: "📚",
+    beschrijving: "Drie dikke avonturenboeken met gouden bladwijzer.",
+  },
+  {
+    id: "boba",
+    naam: "Beker Bubble Tea",
+    prijs: 30,
+    categorie: "Spulletjes",
+    icoon: "🧋",
+    beschrijving: "Lekkere melkthee met tapiocaparels en een dik rietje.",
+  },
+  {
+    id: "controller",
+    naam: "Gamecontroller",
+    prijs: 35,
+    categorie: "Spulletjes",
+    icoon: "🎮",
+    beschrijving: "Voor een welverdiende pauze na een sterke reeks.",
+  },
+  // Achtergronden
+  {
+    id: "bg_strand",
+    naam: "Zonnig Strand",
+    prijs: 30,
+    categorie: "Achtergronden",
+    icoon: "🏖️",
+    beschrijving: "Lezen met zicht op de blauwe zee en warm zand.",
+  },
+  {
+    id: "bg_bos",
+    naam: "Gezellig Bos",
+    prijs: 35,
+    categorie: "Achtergronden",
+    icoon: "🌲",
+    beschrijving: "Dennenbomen en een rode paddenstoel op de achtergrond.",
+  },
+  {
+    id: "bg_bib",
+    naam: "Knusse Bibliotheek",
+    prijs: 40,
+    categorie: "Achtergronden",
+    icoon: "🏛️",
+    beschrijving: "Houten boekenkasten vol verhalen achter je maatje.",
+  },
+  {
+    id: "bg_ruimte",
+    naam: "Sterrenruimte",
+    prijs: 50,
+    categorie: "Achtergronden",
+    icoon: "🪐",
+    beschrijving: "Zweef tussen de sterren en planeten op de maan.",
   },
 ];
 
@@ -94,14 +230,15 @@ export default function LeesToolPage() {
   const [laden, setLaden] = useState(false);
 
   // Starter-keuze
-  const [gekozenStarterDier, setGekozenStarterDier] = useState<
-    "hamster" | "vos" | "uil"
-  >("hamster");
+  const [gekozenStarterDier, setGekozenStarterDier] =
+    useState<StarterDierId>("hamster");
   const [starterNaamInput, setStarterNaamInput] = useState("");
   const [starterFout, setStarterFout] = useState("");
 
   // Winkel modal
   const [winkelOpen, setWinkelOpen] = useState(false);
+  const [winkelCategorie, setWinkelCategorie] =
+    useState<WinkelCategorie>("Alles");
   const [winkelMelding, setWinkelMelding] = useState("");
   const [winkelBezig, setWinkelBezig] = useState(false);
 
@@ -311,7 +448,7 @@ export default function LeesToolPage() {
     }
 
     bewaarLeerlingSessie(data.leerling);
-    setWinkelMelding("🎉 Gekocht! Je maatje heeft hem meteen opgezet.");
+    setWinkelMelding("🎉 Gekocht! Je maatje gebruikt het meteen.");
   }
 
   async function handleToggleItem(itemId: string) {
@@ -519,6 +656,18 @@ export default function LeesToolPage() {
     return matchVak && matchCat;
   });
 
+  const winkelCategorieen: WinkelCategorie[] = [
+    "Alles",
+    "Brillen & Hoeden",
+    "Spulletjes",
+    "Achtergronden",
+  ];
+
+  const gefilterdeWinkelItems =
+    winkelCategorie === "Alles"
+      ? WINKEL_ITEMS
+      : WINKEL_ITEMS.filter((item) => item.categorie === winkelCategorie);
+
   const badgeKleur = (cat: string) => {
     switch (cat?.toLowerCase()) {
       case "les":
@@ -563,10 +712,15 @@ export default function LeesToolPage() {
       {/* STAP 1: INLOGGEN MET LEERLINGACCOUNT */}
       {stap === "login" && (
         <div className="max-w-md mx-auto bg-white p-8 rounded-3xl shadow-md border-2 border-amber-200/80">
-          <div className="flex justify-center mb-4">
+          <div className="flex justify-center gap-3 mb-4">
             <MascotteAvatar
               dier="hamster"
-              actieveItems={["zonnebril"]}
+              actieveItems={["zonnebril", "bg_strand"]}
+              grootte="middel"
+            />
+            <MascotteAvatar
+              dier="panda"
+              actieveItems={["kroon", "boba", "bg_bos"]}
               grootte="middel"
             />
           </div>
@@ -620,9 +774,9 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* STAP 1B: KIES JE STARTER-DIERTJE */}
+      {/* STAP 1B: KIES JE STARTER-DIERTJE (6 DIERTJES) */}
       {stap === "starter" && leerling && (
-        <div className="max-w-2xl mx-auto bg-white p-6 sm:p-8 rounded-3xl shadow-md border-2 border-amber-200">
+        <div className="max-w-3xl mx-auto bg-white p-6 sm:p-8 rounded-3xl shadow-md border-2 border-amber-200">
           <div className="text-center mb-6">
             <span className="inline-block text-xs font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800 px-3 py-1 rounded-full mb-2">
               Nieuw avontuur
@@ -631,22 +785,20 @@ export default function LeesToolPage() {
               Hoi {leerling.volledige_naam}, kies je leesmaatje!
             </h1>
             <p className="text-stone-500 text-sm mt-1">
-              Jouw maatje reist met je mee. Met elke leesopdracht verdien je
-              muntjes voor leuke spulletjes!
+              Kies één van de 6 diertjes en spaar muntjes voor hoedjes,
+              spulletjes en achtergronden!
             </p>
           </div>
 
           <form onSubmit={handleStarterOpslaan} className="space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               {STARTER_DIEREN.map((d) => {
                 const geselecteerd = gekozenStarterDier === d.id;
                 return (
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() =>
-                      setGekozenStarterDier(d.id as "hamster" | "vos" | "uil")
-                    }
+                    onClick={() => setGekozenStarterDier(d.id)}
                     className={`p-4 rounded-3xl border-2 text-center flex flex-col items-center transition cursor-pointer ${
                       geselecteerd
                         ? "bg-emerald-50 border-emerald-500 shadow-sm scale-[1.02]"
@@ -654,7 +806,7 @@ export default function LeesToolPage() {
                     }`}
                   >
                     <MascotteAvatar dier={d.id} grootte="middel" />
-                    <span className="font-extrabold text-base mt-3">
+                    <span className="font-extrabold text-sm sm:text-base mt-3">
                       {d.titel}
                     </span>
                     <span className="text-xs text-stone-500 mt-1">
@@ -731,12 +883,13 @@ export default function LeesToolPage() {
               <button
                 onClick={() => {
                   setWinkelMelding("");
+                  setWinkelCategorie("Alles");
                   setWinkelOpen(true);
                 }}
                 className="bg-amber-400 hover:bg-amber-500 active:translate-y-0.5 text-amber-950 font-extrabold text-sm px-5 py-3 rounded-2xl border-b-4 border-amber-600 transition cursor-pointer flex items-center gap-2"
               >
                 <span>🛍️</span>
-                <span>Winkel</span>
+                <span>Winkel ({WINKEL_ITEMS.length})</span>
               </button>
 
               <button
@@ -1061,6 +1214,7 @@ export default function LeesToolPage() {
               onClick={() => {
                 laadDashboardVoorLeerling(leerling.id);
                 setWinkelMelding("");
+                setWinkelCategorie("Alles");
                 setWinkelOpen(true);
               }}
               className="bg-amber-400 hover:bg-amber-500 active:translate-y-0.5 text-amber-950 font-extrabold px-6 py-3 rounded-2xl border-b-4 border-amber-600 transition cursor-pointer"
@@ -1071,7 +1225,7 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* WINKEL-MODAL */}
+      {/* WINKEL-MODAL MET CATEGORIEËN, SPULLETJES & ACHTERGRONDEN */}
       {winkelOpen && leerling && (
         <div
           onClick={() => setWinkelOpen(false)}
@@ -1079,14 +1233,15 @@ export default function LeesToolPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#FDF8EE] rounded-3xl max-w-lg w-full shadow-2xl border-4 border-amber-300 p-6 sm:p-8"
+            className="bg-[#FDF8EE] rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border-4 border-amber-300 p-6 sm:p-7"
           >
-            <div className="flex items-center justify-between border-b-2 border-amber-200/80 pb-4 mb-5">
+            {/* Kop */}
+            <div className="flex items-center justify-between border-b-2 border-amber-200/80 pb-4 mb-4 shrink-0">
               <div>
                 <h2 className="text-2xl font-extrabold">🛍️ De Schatkist</h2>
                 <p className="text-xs text-stone-500">
-                  Koop leuke spulletjes voor{" "}
-                  <strong>{leerling.mascotte_naam || "je maatje"}</strong>
+                  Kleed <strong>{leerling.mascotte_naam || "je maatje"}</strong>{" "}
+                  aan en kies een mooie achtergrond
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -1102,7 +1257,8 @@ export default function LeesToolPage() {
               </div>
             </div>
 
-            <div className="bg-white rounded-3xl p-4 border-2 border-amber-200/80 flex items-center gap-4 mb-5">
+            {/* Live preview van mascotte + gekozen achtergrond */}
+            <div className="bg-white rounded-3xl p-4 border-2 border-amber-200/80 flex items-center gap-4 mb-4 shrink-0">
               <MascotteAvatar
                 dier={leerling.mascotte_dier}
                 actieveItems={leerling.actieve_items}
@@ -1113,15 +1269,40 @@ export default function LeesToolPage() {
                   {leerling.mascotte_naam}
                 </p>
                 <p className="text-xs text-stone-500">
-                  {leerling.actieve_items.includes("zonnebril")
-                    ? "Draagt momenteel: Coole Zonnebril 😎"
+                  {leerling.actieve_items.length > 0
+                    ? `${leerling.actieve_items.length} ${
+                        leerling.actieve_items.length === 1 ? "item" : "items"
+                      } actief op je maatje`
                     : "Draagt nog geen accessoires"}
+                </p>
+                <p className="text-[11px] text-amber-800 mt-1 font-semibold">
+                  Je kunt een achtergrond, bril, hoed en voorwerp tegelijk
+                  combineren!
                 </p>
               </div>
             </div>
 
-            <div className="space-y-3 mb-5">
-              {WINKEL_ITEMS.map((item) => {
+            {/* Categorie-tabs in de winkel */}
+            <div className="flex flex-wrap gap-2 mb-4 shrink-0">
+              {winkelCategorieen.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setWinkelCategorie(cat)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
+                    winkelCategorie === cat
+                      ? "bg-amber-500 text-amber-950 shadow-sm"
+                      : "bg-white text-stone-700 border border-stone-200 hover:bg-amber-50"
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {/* Scrollbare lijst met winkelitems */}
+            <div className="overflow-y-auto pr-1 space-y-2.5 mb-4 flex-1">
+              {gefilterdeWinkelItems.map((item) => {
                 const isGekocht = leerling.gekochte_items.includes(item.id);
                 const isActief = leerling.actieve_items.includes(item.id);
                 const kanBetalen = leerling.muntjes >= item.prijs;
@@ -1129,14 +1310,23 @@ export default function LeesToolPage() {
                 return (
                   <div
                     key={item.id}
-                    className="bg-white p-4 rounded-2xl border-2 border-stone-200 flex items-center justify-between gap-4"
+                    className={`bg-white p-3.5 rounded-2xl border-2 flex items-center justify-between gap-3 transition ${
+                      isActief
+                        ? "border-emerald-400 bg-emerald-50/30"
+                        : "border-stone-200"
+                    }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center text-2xl shrink-0">
-                        🕶️
+                      <div className="w-11 h-11 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center text-2xl shrink-0">
+                        {item.icoon}
                       </div>
                       <div>
-                        <p className="font-extrabold text-sm">{item.naam}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-extrabold text-sm">{item.naam}</p>
+                          <span className="text-[10px] font-bold bg-stone-100 text-stone-500 px-2 py-0.5 rounded-full">
+                            {item.categorie}
+                          </span>
+                        </div>
                         <p className="text-xs text-stone-500">
                           {item.beschrijving}
                         </p>
@@ -1148,20 +1338,20 @@ export default function LeesToolPage() {
                         type="button"
                         onClick={() => handleToggleItem(item.id)}
                         disabled={winkelBezig}
-                        className={`text-xs font-extrabold px-4 py-2.5 rounded-xl border-b-4 transition cursor-pointer shrink-0 ${
+                        className={`text-xs font-extrabold px-4 py-2 rounded-xl border-b-4 transition cursor-pointer shrink-0 ${
                           isActief
                             ? "bg-stone-200 hover:bg-stone-300 text-stone-800 border-stone-400"
                             : "bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-700"
                         }`}
                       >
-                        {isActief ? "Afzetten" : "Opzetten"}
+                        {isActief ? "Uitdoen" : "Gebruiken"}
                       </button>
                     ) : (
                       <button
                         type="button"
                         onClick={() => handleKoopItem(item.id)}
                         disabled={!kanBetalen || winkelBezig}
-                        className="bg-amber-400 hover:bg-amber-500 disabled:opacity-50 text-amber-950 text-xs font-extrabold px-4 py-2.5 rounded-xl border-b-4 border-amber-600 transition cursor-pointer shrink-0"
+                        className="bg-amber-400 hover:bg-amber-500 disabled:opacity-50 text-amber-950 text-xs font-extrabold px-4 py-2 rounded-xl border-b-4 border-amber-600 transition cursor-pointer shrink-0"
                       >
                         🪙 {item.prijs}
                       </button>
@@ -1172,7 +1362,7 @@ export default function LeesToolPage() {
             </div>
 
             {winkelMelding && (
-              <p className="text-xs font-bold text-center text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 mb-4">
+              <p className="text-xs font-bold text-center text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 mb-3 shrink-0">
                 {winkelMelding}
               </p>
             )}
@@ -1180,7 +1370,7 @@ export default function LeesToolPage() {
             <button
               type="button"
               onClick={() => setWinkelOpen(false)}
-              className="w-full bg-stone-800 hover:bg-stone-900 text-white font-bold py-3 rounded-2xl cursor-pointer"
+              className="w-full bg-stone-800 hover:bg-stone-900 text-white font-bold py-3 rounded-2xl cursor-pointer shrink-0"
             >
               Sluiten
             </button>
