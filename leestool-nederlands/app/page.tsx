@@ -158,7 +158,6 @@ export default function LeesToolPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
   useEffect(() => {
     if (stap !== "oefening") {
       setSchermAfgeschermd(false);
@@ -197,26 +196,16 @@ export default function LeesToolPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
 
-      // Scherm meteen afschermen zodra de Windows- of Command-toets ingedrukt wordt (voor Win+Shift+S / Cmd+Shift+3/4)
-      if (e.key === "Meta" || e.key === "OS") {
-        setSchermAfgeschermd(true);
-      }
-
+      const isSysteemToets = e.key === "Meta" || e.key === "OS" || e.metaKey;
       const isPrintScreen = e.key === "PrintScreen";
-      const isScreenshotShortcut =
-        (e.metaKey || e.ctrlKey) &&
-        e.shiftKey &&
-        ["s", "3", "4", "5"].includes(key);
-      const isPrintShortcut = (e.metaKey || e.ctrlKey) && key === "p";
-      const isDevToolsShortcut =
-        e.key === "F12" ||
-        ((e.metaKey || e.ctrlKey) &&
-          e.shiftKey &&
-          ["i", "j", "c"].includes(key));
+      const isCtrlShiftActie = e.ctrlKey && e.shiftKey;
+      const isPrintShortcut = e.ctrlKey && key === "p";
+      const isDevToolsShortcut = e.key === "F12";
 
       if (
+        isSysteemToets ||
         isPrintScreen ||
-        isScreenshotShortcut ||
+        isCtrlShiftActie ||
         isPrintShortcut ||
         isDevToolsShortcut
       ) {
@@ -228,19 +217,9 @@ export default function LeesToolPage() {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "PrintScreen") {
+      if (e.key === "PrintScreen" || e.key === "Meta" || e.key === "OS") {
         wisKlembord();
         triggerBlokkade("screenshot");
-        return;
-      }
-
-      if (e.key === "Meta" || e.key === "OS") {
-        setWaarschuwingOpen((alOpen) => {
-          if (!alOpen) {
-            setSchermAfgeschermd(false);
-          }
-          return alOpen;
-        });
       }
     };
 
@@ -1021,9 +1000,27 @@ export default function LeesToolPage() {
                 </span>
               </div>
 
-              <div className="bg-[#FAF6EE] border-l-4 border-sky-500 p-5 sm:p-6 rounded-r-2xl space-y-4 leading-relaxed text-base sm:text-[17px] text-stone-800">
+              <div className="relative overflow-hidden bg-[#FAF6EE] border-l-4 border-sky-500 p-5 sm:p-6 rounded-r-2xl space-y-4 leading-relaxed text-base sm:text-[17px] text-stone-800">
+                {/* Subtiel watermerk met leerlingnaam en klas */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute inset-0 flex flex-col justify-around items-center opacity-[0.06] -rotate-12 overflow-hidden"
+                >
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <span
+                      key={i}
+                      className="whitespace-nowrap text-lg font-extrabold tracking-widest uppercase text-stone-900"
+                    >
+                      {leerling.volledige_naam} • {leerling.klas} •{" "}
+                      {leerling.volledige_naam} • {leerling.klas}
+                    </span>
+                  ))}
+                </div>
+
                 {alineaLijst.map((alinea, idx) => (
-                  <p key={idx}>{alinea}</p>
+                  <p key={idx} className="relative z-10">
+                    {alinea}
+                  </p>
                 ))}
               </div>
             </section>
