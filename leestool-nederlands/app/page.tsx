@@ -1209,7 +1209,7 @@ export default function LeesToolPage() {
       )}
 
       {/* ZWEVENDE AI LEES-ASSISTENT MET MASCOTTE */}
-      {stap === "oefening" && oefening?.ai_toegestaan && (
+      {stap === "oefening" && oefening?.ai_toegestaan && leerling && (
         <>
           <button
             onClick={() => setAiOpen(!aiOpen)}
