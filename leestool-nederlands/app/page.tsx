@@ -118,9 +118,13 @@ export default function LeesToolPage() {
     Record<string, string>
   >({});
 
-  // Anti-spiek & tab-tracking
+  // Anti-spiek, anti-screenshot & tab-tracking
   const [tabSwitches, setTabSwitches] = useState(0);
   const [waarschuwingOpen, setWaarschuwingOpen] = useState(false);
+  const [waarschuwingReden, setWaarschuwingReden] = useState<
+    "tabblad" | "screenshot"
+  >("tabblad");
+  const [schermAfgeschermd, setSchermAfgeschermd] = useState(false);
 
   // Resultaat
   const [score, setScore] = useState(0);
@@ -156,9 +160,22 @@ export default function LeesToolPage() {
   }, []);
 
   useEffect(() => {
-    if (stap !== "oefening") return;
+    if (stap !== "oefening") {
+      setSchermAfgeschermd(false);
+      return;
+    }
 
-    const registreerWegklik = () => {
+    const wisKlembord = () => {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText("").catch(() => {});
+      }
+    };
+
+    const triggerBlokkade = (reden: "tabblad" | "screenshot") => {
+      setSchermAfgeschermd(true);
+      setWaarschuwingReden((huidige) =>
+        huidige === "screenshot" ? "screenshot" : reden,
+      );
       setWaarschuwingOpen((alOpen) => {
         if (!alOpen) {
           setTabSwitches((prev) => prev + 1);
@@ -167,16 +184,76 @@ export default function LeesToolPage() {
       });
     };
 
+    const registreerWegklik = () => {
+      triggerBlokkade("tabblad");
+    };
+
     const handleVisibilityChange = () => {
-      if (document.hidden) registreerWegklik();
+      if (document.hidden) {
+        triggerBlokkade("tabblad");
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+
+      // Scherm meteen afschermen zodra de Windows- of Command-toets ingedrukt wordt (voor Win+Shift+S / Cmd+Shift+3/4)
+      if (e.key === "Meta" || e.key === "OS") {
+        setSchermAfgeschermd(true);
+      }
+
+      const isPrintScreen = e.key === "PrintScreen";
+      const isScreenshotShortcut =
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        ["s", "3", "4", "5"].includes(key);
+      const isPrintShortcut = (e.metaKey || e.ctrlKey) && key === "p";
+      const isDevToolsShortcut =
+        e.key === "F12" ||
+        ((e.metaKey || e.ctrlKey) &&
+          e.shiftKey &&
+          ["i", "j", "c"].includes(key));
+
+      if (
+        isPrintScreen ||
+        isScreenshotShortcut ||
+        isPrintShortcut ||
+        isDevToolsShortcut
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        wisKlembord();
+        triggerBlokkade("screenshot");
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "PrintScreen") {
+        wisKlembord();
+        triggerBlokkade("screenshot");
+        return;
+      }
+
+      if (e.key === "Meta" || e.key === "OS") {
+        setWaarschuwingOpen((alOpen) => {
+          if (!alOpen) {
+            setSchermAfgeschermd(false);
+          }
+          return alOpen;
+        });
+      }
     };
 
     window.addEventListener("blur", registreerWegklik);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("keyup", handleKeyUp, true);
 
     return () => {
       window.removeEventListener("blur", registreerWegklik);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keyup", handleKeyUp, true);
     };
   }, [stap]);
 
@@ -371,6 +448,8 @@ export default function LeesToolPage() {
     setGekozenAntwoorden({});
     setTabSwitches(0);
     setWaarschuwingOpen(false);
+    setWaarschuwingReden("tabblad");
+    setSchermAfgeschermd(false);
     setAiOpen(false);
     setAiBerichten([
       {
@@ -451,7 +530,7 @@ export default function LeesToolPage() {
     setOpslagStatus(
       !res.ok
         ? "Fout bij het opslaan van je resultaat."
-        : `Opgeslagen op jouw account (tabblad verlaten: ${tabSwitches}x).`,
+        : `Opgeslagen op jouw account (meldingen/tabblad verlaten: ${tabSwitches}x).`,
     );
     setStap("resultaat");
   }
@@ -563,9 +642,20 @@ export default function LeesToolPage() {
       onContextMenu={blokkeerActie}
       className="min-h-screen bg-[#FDF8EE] pt-8 pb-24 px-4 sm:px-6 text-stone-800"
     >
+      {/* Blokkade bij afdrukken / opslaan als PDF */}
+      <div className="hidden print:block max-w-xl mx-auto text-center p-12">
+        <h1 className="text-2xl font-extrabold mb-2">
+          Afdrukken uitgeschakeld
+        </h1>
+        <p>
+          Het maken van schermafbeeldingen of PDF-afdrukken is niet toegestaan
+          tijdens deze leesoefening.
+        </p>
+      </div>
+
       {/* STAP 1: INLOGGEN MET LEERLINGACCOUNT */}
       {stap === "login" && (
-        <div className="max-w-md mx-auto bg-white p-8 rounded-3xl shadow-md border-2 border-amber-200/80">
+        <div className="max-w-md mx-auto bg-white p-8 rounded-3xl shadow-md border-2 border-amber-200/80 print:hidden">
           <div className="flex justify-center mb-4">
             <MascotteAvatar
               dier="hamster"
@@ -625,7 +715,7 @@ export default function LeesToolPage() {
 
       {/* STAP 1B: KIES JE STARTER-DIERTJE */}
       {stap === "starter" && leerling && (
-        <div className="max-w-2xl mx-auto bg-white p-6 sm:p-8 rounded-3xl shadow-md border-2 border-amber-200">
+        <div className="max-w-2xl mx-auto bg-white p-6 sm:p-8 rounded-3xl shadow-md border-2 border-amber-200 print:hidden">
           <div className="text-center mb-6">
             <span className="inline-block text-xs font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800 px-3 py-1 rounded-full mb-2">
               Nieuw avontuur
@@ -701,7 +791,7 @@ export default function LeesToolPage() {
 
       {/* STAP 2: LEERLINGENDASHBOARD MET MASCOTTE, MUNTJES & WINKEL */}
       {stap === "dashboard" && leerling && (
-        <div className="max-w-5xl mx-auto">
+        <div className="max-w-5xl mx-auto print:hidden">
           <div className="bg-white p-5 sm:p-6 rounded-3xl shadow-sm border-2 border-amber-200/80 mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
             <div className="flex items-center gap-4">
               <MascotteAvatar
@@ -751,7 +841,7 @@ export default function LeesToolPage() {
             </div>
           </div>
 
-          {/* Filter op Les / Vak (verschijnt zodra de leerling opdrachten heeft) */}
+          {/* Filter op Les / Vak */}
           {uniekeVakken.length > 1 && (
             <div className="bg-white p-4 rounded-2xl border-2 border-indigo-100 mb-4 flex flex-wrap items-center gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-900 mr-1">
@@ -879,11 +969,13 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* STAP 3: OEFENSCHERM (TEKST LINKS IN ALINEA'S, VRAGEN RECHTS) */}
+      {/* STAP 3: OEFENSCHERM (TEKST LINKS IN ALINEA'S, VRAGEN RECHTS + ANTI-SCREENSHOT SCHILD) */}
       {stap === "oefening" && oefening && leerling && (
         <div
-          className={`max-w-7xl mx-auto select-none transition duration-200 ${
-            waarschuwingOpen ? "blur-md pointer-events-none" : ""
+          className={`max-w-7xl mx-auto select-none print:hidden ${
+            schermAfgeschermd || waarschuwingOpen
+              ? "opacity-0 invisible pointer-events-none"
+              : ""
           }`}
         >
           <div className="bg-white p-5 sm:p-6 rounded-3xl shadow-sm border-2 border-stone-200 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1025,7 +1117,7 @@ export default function LeesToolPage() {
 
       {/* STAP 4: RESULTAATSCHERM MET VERDIENDE MUNTJES */}
       {stap === "resultaat" && leerling && (
-        <div className="max-w-xl mx-auto bg-white p-8 rounded-3xl shadow-md border-2 border-amber-200 text-center">
+        <div className="max-w-xl mx-auto bg-white p-8 rounded-3xl shadow-md border-2 border-amber-200 text-center print:hidden">
           <div className="flex justify-center mb-4">
             <MascotteAvatar
               dier={leerling.mascotte_dier}
@@ -1074,11 +1166,11 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* WINKEL-MODAL (TEST-ITEM: ZONNEBRIL) */}
+      {/* WINKEL-MODAL */}
       {winkelOpen && leerling && (
         <div
           onClick={() => setWinkelOpen(false)}
-          className="fixed inset-0 bg-stone-900/70 flex items-center justify-center z-50 p-4"
+          className="fixed inset-0 bg-stone-900/70 flex items-center justify-center z-50 p-4 print:hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1191,22 +1283,29 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* WAARSCHUWING OVERLAY BIJ TABBLAD-WISSEL */}
-      {waarschuwingOpen && (
-        <div className="fixed inset-0 bg-stone-900/80 flex items-center justify-center z-50 p-4">
+      {/* WAARSCHUWING OVERLAY BIJ TABBLAD-WISSEL OF SCREENSHOT-POGING */}
+      {(waarschuwingOpen || schermAfgeschermd) && (
+        <div className="fixed inset-0 bg-stone-950 flex items-center justify-center z-50 p-4 print:hidden">
           <div className="bg-white p-8 rounded-3xl max-w-md text-center border-t-8 border-red-500 shadow-xl">
             <h2 className="text-xl font-extrabold text-red-600 mb-2">
-              ⚠️ Blijf in dit tabblad!
+              {waarschuwingReden === "screenshot"
+                ? "🚫 Geen schermafbeeldingen toegestaan!"
+                : "⚠️ Blijf in dit tabblad!"}
             </h2>
             <p className="text-stone-600 mb-4 text-sm">
-              Je hebt het oefenscherm verlaten. Dit wordt geregistreerd en kost
-              je de focusbonus van 10 muntjes.
+              {waarschuwingReden === "screenshot"
+                ? "Het nemen van een screenshot of afdruk is geblokkeerd. Deze poging is geregistreerd en kost je de focusbonus van 10 muntjes."
+                : "Je hebt het oefenscherm verlaten of een systeemvenster geopend. Dit wordt geregistreerd en kost je de focusbonus van 10 muntjes."}
             </p>
             <p className="font-extrabold mb-6">
-              Aantal keer weggeklikt: {tabSwitches}
+              Aantal meldingen: {tabSwitches}
             </p>
             <button
-              onClick={() => setWaarschuwingOpen(false)}
+              onClick={() => {
+                setWaarschuwingOpen(false);
+                setSchermAfgeschermd(false);
+                setWaarschuwingReden("tabblad");
+              }}
               className="bg-sky-500 hover:bg-sky-600 text-white font-extrabold px-6 py-3 rounded-2xl border-b-4 border-sky-700 cursor-pointer"
             >
               Terug naar de oefening
@@ -1216,66 +1315,70 @@ export default function LeesToolPage() {
       )}
 
       {/* ZWEVENDE AI LEES-ASSISTENT MET MASCOTTE */}
-      {stap === "oefening" && oefening?.ai_toegestaan && leerling && (
-        <>
-          <button
-            onClick={() => setAiOpen(!aiOpen)}
-            className="fixed bottom-5 right-5 bg-violet-600 hover:bg-violet-700 text-white font-extrabold pl-2 pr-4 py-1.5 rounded-full shadow-lg border-b-4 border-violet-800 flex items-center gap-2.5 cursor-pointer z-40"
-          >
-            <MascotteAvatar
-              dier={leerling.mascotte_dier}
-              actieveItems={leerling.actieve_items}
-              grootte="klein"
-            />
-            <span className="text-sm">✨ Vraag hulp</span>
-          </button>
+      {stap === "oefening" &&
+        oefening?.ai_toegestaan &&
+        leerling &&
+        !schermAfgeschermd &&
+        !waarschuwingOpen && (
+          <>
+            <button
+              onClick={() => setAiOpen(!aiOpen)}
+              className="fixed bottom-5 right-5 bg-violet-600 hover:bg-violet-700 text-white font-extrabold pl-2 pr-4 py-1.5 rounded-full shadow-lg border-b-4 border-violet-800 flex items-center gap-2.5 cursor-pointer z-40 print:hidden"
+            >
+              <MascotteAvatar
+                dier={leerling.mascotte_dier}
+                actieveItems={leerling.actieve_items}
+                grootte="klein"
+              />
+              <span className="text-sm">✨ Vraag hulp</span>
+            </button>
 
-          {aiOpen && (
-            <div className="fixed bottom-24 right-5 w-80 bg-white rounded-3xl shadow-2xl border-2 border-violet-200 overflow-hidden z-40">
-              <div className="bg-violet-600 text-white px-4 py-3 font-extrabold flex justify-between items-center">
-                <span>✨ {leerling.mascotte_naam || "Leesmaatje"} helpt</span>
-                <button
-                  onClick={() => setAiOpen(false)}
-                  className="cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
+            {aiOpen && (
+              <div className="fixed bottom-24 right-5 w-80 bg-white rounded-3xl shadow-2xl border-2 border-violet-200 overflow-hidden z-40 print:hidden">
+                <div className="bg-violet-600 text-white px-4 py-3 font-extrabold flex justify-between items-center">
+                  <span>✨ {leerling.mascotte_naam || "Leesmaatje"} helpt</span>
+                  <button
+                    onClick={() => setAiOpen(false)}
+                    className="cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
 
-              <div className="p-4 max-h-64 overflow-y-auto space-y-3 text-sm">
-                {aiBerichten.map((b, i) => (
-                  <p key={i}>
-                    <strong>{b.afzender}:</strong> {b.tekst}
-                  </p>
-                ))}
-                {aiLaden && (
-                  <p className="text-stone-400 italic">
-                    <strong>{leerling.mascotte_naam || "Hulp"}:</strong> Even
-                    nadenken...
-                  </p>
-                )}
-              </div>
+                <div className="p-4 max-h-64 overflow-y-auto space-y-3 text-sm">
+                  {aiBerichten.map((b, i) => (
+                    <p key={i}>
+                      <strong>{b.afzender}:</strong> {b.tekst}
+                    </p>
+                  ))}
+                  {aiLaden && (
+                    <p className="text-stone-400 italic">
+                      <strong>{leerling.mascotte_naam || "Hulp"}:</strong> Even
+                      nadenken...
+                    </p>
+                  )}
+                </div>
 
-              <div className="flex border-t border-stone-200">
-                <input
-                  type="text"
-                  value={aiVraag}
-                  onChange={(e) => setAiVraag(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && stuurAiVraag()}
-                  placeholder="Typ een moeilijk woord..."
-                  className="flex-1 p-3 text-sm focus:outline-none select-text"
-                />
-                <button
-                  onClick={stuurAiVraag}
-                  className="bg-violet-600 text-white px-4 text-sm font-extrabold cursor-pointer"
-                >
-                  Stuur
-                </button>
+                <div className="flex border-t border-stone-200">
+                  <input
+                    type="text"
+                    value={aiVraag}
+                    onChange={(e) => setAiVraag(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && stuurAiVraag()}
+                    placeholder="Typ een moeilijk woord..."
+                    className="flex-1 p-3 text-sm focus:outline-none select-text"
+                  />
+                  <button
+                    onClick={stuurAiVraag}
+                    className="bg-violet-600 text-white px-4 text-sm font-extrabold cursor-pointer"
+                  >
+                    Stuur
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
-        </>
-      )}
+            )}
+          </>
+        )}
     </main>
   );
 }
