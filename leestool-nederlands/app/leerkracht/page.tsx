@@ -73,6 +73,8 @@ interface LeerlingItem {
   aangemaakt_op: string;
 }
 
+const STANDAARD_JAREN = ["1", "2", "3", "4", "5", "6"];
+
 const legeVraag = (): NieuweVraag => ({
   type: "meerkeuze",
   vraagtekst: "",
@@ -92,17 +94,19 @@ function maakGebruikersnaamSuggestie(naam: string): string {
 }
 
 function haalJaarUitKlas(klas: string): string | null {
-  const match = klas.trim().match(/^([1-6])/);
+  const match = klas.trim().match(/^(\d+)/);
   return match ? match[1] : null;
 }
 
 function formatteerJaarLabel(jaarCijfer: string): string {
-  return jaarCijfer === "1" ? "1ste jaar" : `${jaarCijfer}de jaar`;
+  return jaarCijfer === "1" || jaarCijfer === "8"
+    ? `${jaarCijfer}ste jaar`
+    : `${jaarCijfer}de jaar`;
 }
 
 function formatteerDoelgroep(code: string): string {
   if (code.startsWith("jaar:")) {
-    return formatteerJaarLabel(code.slice(5));
+    return `Heel ${formatteerJaarLabel(code.slice(5))}`;
   }
   if (code.startsWith("klas:")) {
     return `Klas ${code.slice(5)}`;
@@ -147,6 +151,9 @@ export default function LeerkrachtPage() {
   );
   const [aiToegestaan, setAiToegestaan] = useState(true);
   const [doelgroepen, setDoelgroepen] = useState<string[]>([]);
+  const [actiefDoelgroepJaar, setActiefDoelgroepJaar] = useState<string | null>(
+    null,
+  );
   const [extraKlasDoelgroep, setExtraKlasDoelgroep] = useState("");
   const [tekst, setTekst] = useState("");
   const [vragen, setVragen] = useState<NieuweVraag[]>([
@@ -442,20 +449,56 @@ export default function LeerkrachtPage() {
     }
   }
 
-  function toggleDoelgroep(code: string) {
-    setDoelgroepen((prev) =>
-      prev.includes(code)
-        ? prev.filter((item) => item !== code)
-        : [...prev, code],
-    );
+  // Doelgroepen per jaar en per klas beheren
+  function toggleHeelJaar(jaar: string) {
+    const jaarCode = `jaar:${jaar}`;
+    setDoelgroepen((prev) => {
+      if (prev.includes(jaarCode)) {
+        return prev.filter((item) => item !== jaarCode);
+      }
+      // Verwijder losse klassen van dit jaar als het volledige jaar wordt gekozen
+      const zonderLosseKlassenVanJaar = prev.filter(
+        (item) =>
+          !(
+            item.startsWith("klas:") && haalJaarUitKlas(item.slice(5)) === jaar
+          ),
+      );
+      return [...zonderLosseKlassenVanJaar, jaarCode];
+    });
+  }
+
+  function toggleSpecifiekeKlas(klas: string) {
+    const klasCode = `klas:${klas}`;
+    const jaarVanKlas = haalJaarUitKlas(klas);
+    setDoelgroepen((prev) => {
+      // Als "heel jaar" actief stond, vervang dat door enkel deze aangeklikte klas
+      const zonderHeelJaar = jaarVanKlas
+        ? prev.filter((item) => item !== `jaar:${jaarVanKlas}`)
+        : prev;
+
+      if (zonderHeelJaar.includes(klasCode)) {
+        return zonderHeelJaar.filter((item) => item !== klasCode);
+      }
+      return [...zonderHeelJaar, klasCode];
+    });
   }
 
   function voegExtraKlasDoelgroepToe() {
     const propereKlas = extraKlasDoelgroep.trim();
     if (!propereKlas) return;
+    const jaarVanKlas = haalJaarUitKlas(propereKlas);
     const code = `klas:${propereKlas}`;
-    if (!doelgroepen.includes(code)) {
-      setDoelgroepen((prev) => [...prev, code]);
+
+    setDoelgroepen((prev) => {
+      const zonderHeelJaar = jaarVanKlas
+        ? prev.filter((item) => item !== `jaar:${jaarVanKlas}`)
+        : prev;
+      if (zonderHeelJaar.includes(code)) return zonderHeelJaar;
+      return [...zonderHeelJaar, code];
+    });
+
+    if (jaarVanKlas) {
+      setActiefDoelgroepJaar(jaarVanKlas);
     }
     setExtraKlasDoelgroep("");
   }
@@ -467,6 +510,7 @@ export default function LeerkrachtPage() {
     setCategorie("Les");
     setAiToegestaan(true);
     setDoelgroepen([]);
+    setActiefDoelgroepJaar(null);
     setExtraKlasDoelgroep("");
     setVragen([legeVraag(), legeVraag()]);
     if (
@@ -485,7 +529,19 @@ export default function LeerkrachtPage() {
     setOpdrachtVak(o.vak || profiel?.vakken?.[0] || "");
     setCategorie((o.categorie as "Les" | "Studie" | "Uitbreiding") || "Les");
     setAiToegestaan(o.ai_toegestaan);
-    setDoelgroepen(Array.isArray(o.doelgroepen) ? o.doelgroepen : []);
+
+    const bestaandeDg = Array.isArray(o.doelgroepen) ? o.doelgroepen : [];
+    setDoelgroepen(bestaandeDg);
+
+    // Open meteen het eerste relevante jaar zodat de leerkracht de klassen ziet
+    const eersteDoelgroep = bestaandeDg[0];
+    if (eersteDoelgroep?.startsWith("jaar:")) {
+      setActiefDoelgroepJaar(eersteDoelgroep.slice(5));
+    } else if (eersteDoelgroep?.startsWith("klas:")) {
+      setActiefDoelgroepJaar(haalJaarUitKlas(eersteDoelgroep.slice(5)));
+    } else {
+      setActiefDoelgroepJaar(null);
+    }
 
     if (o.vragen && o.vragen.length > 0) {
       setVragen(
@@ -904,19 +960,52 @@ export default function LeerkrachtPage() {
 
   const aantalWoorden = tekst.trim() ? tekst.trim().split(/\s+/).length : 0;
 
-  // Beschikbare klassen & jaren uit gekoppelde leerlingen
+  // Alle bekende klassen (uit leerlingen + evt. al ingestelde doelgroepen)
+  const klassenUitDoelgroepen = oefeningen.flatMap((o) =>
+    (o.doelgroepen || [])
+      .filter((d) => d.startsWith("klas:"))
+      .map((d) => d.slice(5)),
+  );
+
   const bekendeKlassen = Array.from(
-    new Set(mijnLeerlingen.map((l) => l.klas).filter(Boolean)),
+    new Set([
+      ...mijnLeerlingen.map((l) => l.klas).filter(Boolean),
+      ...klassenUitDoelgroepen,
+    ]),
   ).sort();
+
+  // Jaren 1 t.e.m. 6 + eventuele extra jaren zoals 8 (bij 8A1)
   const bekendeJaren = Array.from(
     new Set([
-      "1",
-      "2",
+      ...STANDAARD_JAREN,
       ...bekendeKlassen
         .map((k) => haalJaarUitKlas(k))
         .filter((j): j is string => Boolean(j)),
+      ...doelgroepen
+        .map((d) =>
+          d.startsWith("jaar:") ? d.slice(5) : haalJaarUitKlas(d.slice(5)),
+        )
+        .filter((j): j is string => Boolean(j)),
     ]),
-  ).sort();
+  ).sort((a, b) => Number(a) - Number(b));
+
+  // Klassen die bij het aangeklikte jaar in het formulier horen
+  const klassenVoorActiefJaar = actiefDoelgroepJaar
+    ? Array.from(
+        new Set([
+          ...bekendeKlassen.filter(
+            (k) => haalJaarUitKlas(k) === actiefDoelgroepJaar,
+          ),
+          ...doelgroepen
+            .filter(
+              (d) =>
+                d.startsWith("klas:") &&
+                haalJaarUitKlas(d.slice(5)) === actiefDoelgroepJaar,
+            )
+            .map((d) => d.slice(5)),
+        ]),
+      ).sort()
+    : [];
 
   const alleUniekeVakkenInBeheer = [
     "Alle vakken",
@@ -928,7 +1017,18 @@ export default function LeerkrachtPage() {
     ),
   ];
 
-  // Filter opdrachten op vak, jaar en klas
+  // Klassenlijst voor de filter in Tab 2 (past zich aan aan gekozenJaarFilter)
+  const klassenVoorBeheerFilter = [
+    "Alle",
+    ...Array.from(
+      new Set([...bekendeKlassen, ...resultaten.map((r) => r.klas)]),
+    ).filter(
+      (k) =>
+        gekozenJaarFilter === "Alle jaren" ||
+        haalJaarUitKlas(k) === gekozenJaarFilter,
+    ),
+  ];
+
   const gefilterdeOefeningen = oefeningen.filter((o) => {
     const matchVak =
       gekozenVakFilter === "Alle vakken" || o.vak === gekozenVakFilter;
@@ -938,7 +1038,11 @@ export default function LeerkrachtPage() {
       gekozenJaarFilter === "Alle jaren" ||
       dg.length === 0 ||
       dg.includes(`jaar:${gekozenJaarFilter}`) ||
-      dg.some((d) => d.startsWith(`klas:${gekozenJaarFilter}`));
+      dg.some(
+        (d) =>
+          d.startsWith("klas:") &&
+          haalJaarUitKlas(d.slice(5)) === gekozenJaarFilter,
+      );
 
     const matchKlas =
       gekozenKlas === "Alle" ||
@@ -949,12 +1053,6 @@ export default function LeerkrachtPage() {
     return matchVak && matchJaar && matchKlas;
   });
 
-  const uniekeKlassenInResultaten = [
-    "Alle",
-    ...Array.from(
-      new Set([...bekendeKlassen, ...resultaten.map((r) => r.klas)]),
-    ),
-  ];
   const uniekeNamen = [
     "Alle",
     ...Array.from(new Set(resultaten.map((r) => r.leerling_naam))),
@@ -974,7 +1072,15 @@ export default function LeerkrachtPage() {
     return matchVak && matchJaar && matchKlas && matchNaam;
   });
 
-  const leerlingKlassen = ["Alle", ...bekendeKlassen];
+  // Klassenlijst voor de filter in Tab 3 (past zich aan aan llJaarFilter)
+  const leerlingKlassen = [
+    "Alle",
+    ...bekendeKlassen.filter(
+      (k) =>
+        llJaarFilter === "Alle jaren" || haalJaarUitKlas(k) === llJaarFilter,
+    ),
+  ];
+
   const gefilterdeLeerlingen = mijnLeerlingen.filter((l) => {
     const matchJaar =
       llJaarFilter === "Alle jaren" || haalJaarUitKlas(l.klas) === llJaarFilter;
@@ -1387,110 +1493,179 @@ export default function LeerkrachtPage() {
               </div>
             </div>
 
-            {/* DOELGROEP KIEZEN: LEERJAAR OF SPECIFIEKE KLASSEN */}
-            <div className="p-4 bg-sky-50/70 border border-sky-200 rounded-xl space-y-3">
+            {/* DOELGROEP KIEZEN: KLIK OP JAAR (1-6 + EXTRA) EN DAARNA OP BIJHORENDE KLASSEN */}
+            <div className="p-4 sm:p-5 bg-sky-50/70 border border-sky-200 rounded-xl space-y-4">
               <div>
                 <label className="block text-sm font-bold text-sky-950">
-                  Voor welke klas(sen) of leerjaar is deze opdracht?
+                  Voor welk leerjaar of welke klas(sen) is deze opdracht?
                 </label>
                 <p className="text-xs text-sky-800">
-                  Enkel leerlingen uit de gekozen groep(en) zien dit vak en deze
-                  opdracht op hun dashboard.
+                  Klik op een jaar om het volledige jaar of specifieke klassen
+                  van dat jaar aan te duiden.
                 </p>
               </div>
 
+              {/* Rij 1: Alle leerlingen + Jaar-knoppen */}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => setDoelgroepen([])}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  onClick={() => {
+                    setDoelgroepen([]);
+                    setActiefDoelgroepJaar(null);
+                  }}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
                     doelgroepen.length === 0
-                      ? "bg-sky-600 text-white border-sky-600"
+                      ? "bg-sky-600 text-white border-sky-600 shadow-sm"
                       : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
                   }`}
                 >
-                  Alle gekoppelde leerlingen
+                  👥 Alle gekoppelde leerlingen
                 </button>
 
                 {bekendeJaren.map((j) => {
-                  const code = `jaar:${j}`;
-                  const actief = doelgroepen.includes(code);
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => toggleDoelgroep(code)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                        actief
-                          ? "bg-indigo-600 text-white border-indigo-600"
-                          : "bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-50"
-                      }`}
-                    >
-                      {actief ? "✓ " : ""}
-                      {formatteerJaarLabel(j)}
-                    </button>
-                  );
-                })}
-
-                {bekendeKlassen.map((k) => {
-                  const code = `klas:${k}`;
-                  const actief = doelgroepen.includes(code);
-                  return (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => toggleDoelgroep(code)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                        actief
-                          ? "bg-emerald-600 text-white border-emerald-600"
-                          : "bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50"
-                      }`}
-                    >
-                      {actief ? "✓ " : ""}Klas {k}
-                    </button>
-                  );
-                })}
-
-                {doelgroepen
-                  .filter(
+                  const isOpen = actiefDoelgroepJaar === j;
+                  const heelJaarGekozen = doelgroepen.includes(`jaar:${j}`);
+                  const aantalKlassenInJaar = doelgroepen.filter(
                     (d) =>
                       d.startsWith("klas:") &&
-                      !bekendeKlassen.includes(d.slice(5)),
-                  )
-                  .map((d) => (
+                      haalJaarUitKlas(d.slice(5)) === j,
+                  ).length;
+                  const heeftSelectie =
+                    heelJaarGekozen || aantalKlassenInJaar > 0;
+
+                  return (
                     <button
-                      key={d}
+                      key={j}
                       type="button"
-                      onClick={() => toggleDoelgroep(d)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-bold border bg-emerald-600 text-white border-emerald-600 cursor-pointer"
+                      onClick={() => setActiefDoelgroepJaar(isOpen ? null : j)}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        isOpen
+                          ? "bg-indigo-700 text-white border-indigo-700 shadow-sm"
+                          : heeftSelectie
+                            ? "bg-indigo-100 text-indigo-900 border-indigo-400"
+                            : "bg-white text-slate-700 border-slate-300 hover:bg-indigo-50"
+                      }`}
                     >
-                      ✓ {formatteerDoelgroep(d)} ✕
+                      {formatteerJaarLabel(j)}
+                      {heelJaarGekozen
+                        ? " ✓"
+                        : aantalKlassenInJaar > 0
+                          ? ` (${aantalKlassenInJaar})`
+                          : ""}
                     </button>
-                  ))}
+                  );
+                })}
               </div>
 
-              <div className="flex gap-2 max-w-xs pt-1">
-                <input
-                  type="text"
-                  value={extraKlasDoelgroep}
-                  onChange={(e) => setExtraKlasDoelgroep(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      voegExtraKlasDoelgroepToe();
-                    }
-                  }}
-                  placeholder="Andere klas toevoegen (bv. 2B)"
-                  className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-sky-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
-                <button
-                  type="button"
-                  onClick={voegExtraKlasDoelgroepToe}
-                  className="text-xs font-semibold bg-white hover:bg-sky-100 text-sky-800 border border-sky-300 px-3 py-1.5 rounded-lg cursor-pointer"
-                >
-                  + Klas
-                </button>
-              </div>
+              {/* Rij 2: Klassen van het aangeklikte leerjaar */}
+              {actiefDoelgroepJaar && (
+                <div className="p-3.5 bg-white rounded-xl border border-indigo-200 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-indigo-950">
+                      Opties voor {formatteerJaarLabel(actiefDoelgroepJaar)}:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiefDoelgroepJaar(null)}
+                      className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      Sluiten ✕
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {/* Knop voor heel het jaar */}
+                    <button
+                      type="button"
+                      onClick={() => toggleHeelJaar(actiefDoelgroepJaar)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        doelgroepen.includes(`jaar:${actiefDoelgroepJaar}`)
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+                      }`}
+                    >
+                      {doelgroepen.includes(`jaar:${actiefDoelgroepJaar}`)
+                        ? "✓ "
+                        : ""}
+                      Heel {formatteerJaarLabel(actiefDoelgroepJaar)}
+                    </button>
+
+                    {/* Losse klassen die bij dit jaar horen */}
+                    {klassenVoorActiefJaar.map((k) => {
+                      const klasActief =
+                        doelgroepen.includes(`klas:${k}`) ||
+                        doelgroepen.includes(`jaar:${actiefDoelgroepJaar}`);
+
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => toggleSpecifiekeKlas(k)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                            klasActief
+                              ? "bg-emerald-600 text-white border-emerald-600"
+                              : "bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50"
+                          }`}
+                        >
+                          {klasActief ? "✓ " : ""}Klas {k}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Extra klas toevoegen binnen dit leerjaar */}
+                  <div className="flex gap-2 max-w-xs pt-1">
+                    <input
+                      type="text"
+                      value={extraKlasDoelgroep}
+                      onChange={(e) => setExtraKlasDoelgroep(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          voegExtraKlasDoelgroepToe();
+                        }
+                      }}
+                      placeholder={`Klas toevoegen (bv. ${actiefDoelgroepJaar}A1)`}
+                      className="flex-1 px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={voegExtraKlasDoelgroepToe}
+                      className="text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-lg cursor-pointer"
+                    >
+                      + Klas
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Overzicht van gekozen groepen als klikbare chips */}
+              {doelgroepen.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-xs font-semibold text-sky-900 mr-1">
+                    🎯 Geselecteerd:
+                  </span>
+                  {doelgroepen.map((code) => (
+                    <span
+                      key={code}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold bg-white text-sky-900 border border-sky-300 px-2.5 py-1 rounded-full"
+                    >
+                      {formatteerDoelgroep(code)}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDoelgroepen((prev) =>
+                            prev.filter((item) => item !== code),
+                          )
+                        }
+                        className="text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div>
@@ -1756,7 +1931,7 @@ export default function LeerkrachtPage() {
                     onChange={(e) => setGekozenKlas(e.target.value)}
                     className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
                   >
-                    {uniekeKlassenInResultaten.map((k) => (
+                    {klassenVoorBeheerFilter.map((k) => (
                       <option key={k} value={k}>
                         {k === "Alle" ? "Alle klassen" : `Klas ${k}`}
                       </option>
@@ -1849,7 +2024,7 @@ export default function LeerkrachtPage() {
                             <option value="alle">Alle leerlingen</option>
                             {bekendeJaren.map((j) => (
                               <option key={`jaar:${j}`} value={`jaar:${j}`}>
-                                {formatteerJaarLabel(j)}
+                                Heel {formatteerJaarLabel(j)}
                               </option>
                             ))}
                             {bekendeKlassen.map((k) => (
@@ -1925,7 +2100,7 @@ export default function LeerkrachtPage() {
                     onChange={(e) => setGekozenKlas(e.target.value)}
                     className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
                   >
-                    {uniekeKlassenInResultaten.map((k) => (
+                    {klassenVoorBeheerFilter.map((k) => (
                       <option key={k} value={k}>
                         {k === "Alle" ? "Alle klassen" : `Klas ${k}`}
                       </option>
@@ -2139,7 +2314,7 @@ export default function LeerkrachtPage() {
                     type="text"
                     value={llKlas}
                     onChange={(e) => setLlKlas(e.target.value)}
-                    placeholder="bv. 2A"
+                    placeholder="bv. 8A1"
                     className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>

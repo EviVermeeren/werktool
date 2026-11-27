@@ -41,7 +41,7 @@ function isOefeningVoorLeerling(
   }
 
   const propereKlas = (leerlingKlas || "").trim().toLowerCase();
-  const jaarMatch = propereKlas.match(/^([1-6])/);
+  const jaarMatch = propereKlas.match(/^(\d+)/);
   const leerlingJaar = jaarMatch ? jaarMatch[1] : null;
 
   return doelgroepen.some((doel) => {
