@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-// POST: Nieuwe leesoefening aanmaken met gekozen vak
+// POST: Nieuwe leesoefening aanmaken met gekozen vak en doelgroep (klas/jaar)
 export async function POST(req: NextRequest) {
   const leerkrachtId = verifieerLeerkrachtToken(
     req.headers.get("x-leerkracht-token"),
@@ -101,7 +101,8 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json();
-  const { titel, tekst, vak, categorie, ai_toegestaan, vragen } = body;
+  const { titel, tekst, vak, categorie, ai_toegestaan, doelgroepen, vragen } =
+    body;
 
   if (
     !titel?.trim() ||
@@ -128,6 +129,7 @@ export async function POST(req: NextRequest) {
         tekst: tekst.trim(),
         categorie: categorie || "Les",
         ai_toegestaan: Boolean(ai_toegestaan),
+        doelgroepen: Array.isArray(doelgroepen) ? doelgroepen : [],
       },
     ])
     .select()
@@ -161,7 +163,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ success: true, oefening: nieuweOefening });
 }
 
-// PUT: Eigen opdracht bijwerken (inclusief vak)
+// PUT: Eigen opdracht bijwerken (inclusief vak en doelgroep)
 export async function PUT(req: NextRequest) {
   const leerkrachtId = verifieerLeerkrachtToken(
     req.headers.get("x-leerkracht-token"),
@@ -174,7 +176,16 @@ export async function PUT(req: NextRequest) {
   }
 
   const body = await req.json();
-  const { id, titel, tekst, vak, categorie, ai_toegestaan, vragen } = body;
+  const {
+    id,
+    titel,
+    tekst,
+    vak,
+    categorie,
+    ai_toegestaan,
+    doelgroepen,
+    vragen,
+  } = body;
 
   if (
     !id ||
@@ -200,6 +211,7 @@ export async function PUT(req: NextRequest) {
       tekst: tekst.trim(),
       categorie: categorie || "Les",
       ai_toegestaan: Boolean(ai_toegestaan),
+      doelgroepen: Array.isArray(doelgroepen) ? doelgroepen : [],
     })
     .eq("id", id)
     .eq("leerkracht_id", leerkrachtId);
@@ -235,7 +247,7 @@ export async function PUT(req: NextRequest) {
   return NextResponse.json({ success: true });
 }
 
-// PATCH: Vakkenlijst van leerkracht bijwerken OF snel het vak van één opdracht wijzigen
+// PATCH: Vakkenlijst bijwerken, vak van opdracht wijzigen of doelgroep van opdracht wijzigen
 export async function PATCH(req: NextRequest) {
   const leerkrachtId = verifieerLeerkrachtToken(
     req.headers.get("x-leerkracht-token"),
@@ -289,6 +301,28 @@ export async function PATCH(req: NextRequest) {
     const { error } = await supabase
       .from("oefeningen")
       .update({ vak: vak.trim() })
+      .eq("id", oefening_id)
+      .eq("leerkracht_id", leerkrachtId);
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ success: true });
+  }
+
+  if (body.actie === "wijzig_opdracht_doelgroepen") {
+    const { oefening_id, doelgroepen } = body;
+    if (!oefening_id || !Array.isArray(doelgroepen)) {
+      return NextResponse.json(
+        { error: "Ongeldige opdracht of doelgroep." },
+        { status: 400 },
+      );
+    }
+
+    const { error } = await supabase
+      .from("oefeningen")
+      .update({ doelgroepen })
       .eq("id", oefening_id)
       .eq("leerkracht_id", leerkrachtId);
 

@@ -32,9 +32,34 @@ function formateerLeerlingProfiel(leerling: Record<string, unknown>) {
   };
 }
 
+function isOefeningVoorLeerling(
+  doelgroepen: unknown,
+  leerlingKlas: string,
+): boolean {
+  if (!Array.isArray(doelgroepen) || doelgroepen.length === 0) {
+    return true;
+  }
+
+  const propereKlas = (leerlingKlas || "").trim().toLowerCase();
+  const jaarMatch = propereKlas.match(/^([1-6])/);
+  const leerlingJaar = jaarMatch ? jaarMatch[1] : null;
+
+  return doelgroepen.some((doel) => {
+    if (typeof doel !== "string") return false;
+    if (doel.startsWith("klas:")) {
+      return doel.slice(5).trim().toLowerCase() === propereKlas;
+    }
+    if (doel.startsWith("jaar:")) {
+      return leerlingJaar !== null && doel.slice(5).trim() === leerlingJaar;
+    }
+    return false;
+  });
+}
+
 async function haalOpdrachtenEnVoortgang(
   supabase: ReturnType<typeof getAdminClient>,
   leerlingId: string,
+  leerlingKlas: string,
 ) {
   const { data: koppelingen } = await supabase
     .from("leerkracht_leerlingen")
@@ -57,13 +82,17 @@ async function haalOpdrachtenEnVoortgang(
     .select("oefening_id, score, totaal")
     .eq("leerling_id", leerlingId);
 
-  const [{ data: oefeningen }, { data: resultaten }] = await Promise.all([
+  const [{ data: alleOefeningen }, { data: resultaten }] = await Promise.all([
     oefeningenPromise,
     resultatenPromise,
   ]);
 
+  const gefilterdeOefeningen = (alleOefeningen || []).filter((o) =>
+    isOefeningVoorLeerling(o.doelgroepen, leerlingKlas),
+  );
+
   return {
-    oefeningen: oefeningen || [],
+    oefeningen: gefilterdeOefeningen,
     resultaten: resultaten || [],
   };
 }
@@ -104,6 +133,7 @@ export async function POST(req: NextRequest) {
     const { oefeningen, resultaten } = await haalOpdrachtenEnVoortgang(
       supabase,
       leerling.id,
+      leerling.klas || "",
     );
 
     return NextResponse.json({
@@ -120,10 +150,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Geen leerling-ID." }, { status: 400 });
     }
 
-    const [{ data: leerling }, { oefeningen, resultaten }] = await Promise.all([
-      supabase.from("leerlingen").select("*").eq("id", leerling_id).single(),
-      haalOpdrachtenEnVoortgang(supabase, leerling_id),
-    ]);
+    const { data: leerling } = await supabase
+      .from("leerlingen")
+      .select("*")
+      .eq("id", leerling_id)
+      .single();
+
+    const { oefeningen, resultaten } = await haalOpdrachtenEnVoortgang(
+      supabase,
+      leerling_id,
+      leerling?.klas || "",
+    );
 
     return NextResponse.json({
       leerling: leerling ? formateerLeerlingProfiel(leerling) : null,
@@ -321,7 +358,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Controleer eerdere pogingen op deze oefening (om oneindig muntjes farmen te voorkomen)
     const { data: eerderePogingen } = await supabase
       .from("resultaten")
       .select("score")
@@ -330,7 +366,6 @@ export async function POST(req: NextRequest) {
 
     let verdiendeMuntjes = 0;
     if (!eerderePogingen || eerderePogingen.length === 0) {
-      // Eerste keer gemaakt: 15 basis + 5 per juist antwoord + 10 focusbonus bij 0 tab-wissels
       const focusBonus = tab_switches === 0 ? 10 : 0;
       verdiendeMuntjes = 15 + score * 5 + focusBonus;
     } else {

@@ -33,6 +33,7 @@ interface BestaandeOefening {
   vak?: string;
   categorie: string;
   ai_toegestaan: boolean;
+  doelgroepen?: string[];
   aangemaakt_op: string;
   vragen: BestaandeVraag[];
 }
@@ -90,6 +91,25 @@ function maakGebruikersnaamSuggestie(naam: string): string {
     .replace(/\s+/g, ".");
 }
 
+function haalJaarUitKlas(klas: string): string | null {
+  const match = klas.trim().match(/^([1-6])/);
+  return match ? match[1] : null;
+}
+
+function formatteerJaarLabel(jaarCijfer: string): string {
+  return jaarCijfer === "1" ? "1ste jaar" : `${jaarCijfer}de jaar`;
+}
+
+function formatteerDoelgroep(code: string): string {
+  if (code.startsWith("jaar:")) {
+    return formatteerJaarLabel(code.slice(5));
+  }
+  if (code.startsWith("klas:")) {
+    return `Klas ${code.slice(5)}`;
+  }
+  return code;
+}
+
 export default function LeerkrachtPage() {
   // Authenticatie & registratie
   const [authModus, setAuthModus] = useState<"login" | "registreer">("login");
@@ -126,6 +146,8 @@ export default function LeerkrachtPage() {
     "Les",
   );
   const [aiToegestaan, setAiToegestaan] = useState(true);
+  const [doelgroepen, setDoelgroepen] = useState<string[]>([]);
+  const [extraKlasDoelgroep, setExtraKlasDoelgroep] = useState("");
   const [tekst, setTekst] = useState("");
   const [vragen, setVragen] = useState<NieuweVraag[]>([
     legeVraag(),
@@ -141,6 +163,7 @@ export default function LeerkrachtPage() {
   const [oefeningen, setOefeningen] = useState<BestaandeOefening[]>([]);
   const [resultaten, setResultaten] = useState<ResultaatItem[]>([]);
   const [gekozenVakFilter, setGekozenVakFilter] = useState("Alle vakken");
+  const [gekozenJaarFilter, setGekozenJaarFilter] = useState("Alle jaren");
   const [gekozenKlas, setGekozenKlas] = useState("Alle");
   const [gekozenLeerlingFilter, setGekozenLeerlingFilter] = useState("Alle");
 
@@ -163,6 +186,7 @@ export default function LeerkrachtPage() {
     tekst: string;
   } | null>(null);
   const [llOpslaanLaden, setLlOpslaanLaden] = useState(false);
+  const [llJaarFilter, setLlJaarFilter] = useState("Alle jaren");
   const [llKlasFilter, setLlKlasFilter] = useState("Alle");
   const [teKoppelenKlas, setTeKoppelenKlas] = useState("");
   const [teKoppelenLeerlingId, setTeKoppelenLeerlingId] = useState("");
@@ -319,7 +343,6 @@ export default function LeerkrachtPage() {
     setOverigeLeerlingen([]);
   }
 
-  // Vakken toevoegen of verwijderen op eigen account
   async function slaNieuweVakkenLijstOp(nieuweLijst: string[]) {
     if (!profiel || nieuweLijst.length === 0) return;
     setVakOpslaanLaden(true);
@@ -395,12 +418,56 @@ export default function LeerkrachtPage() {
     }
   }
 
+  async function handleSnelDoelgroepWijzigen(
+    oefeningId: string,
+    nieuweDoelgroepCode: string,
+  ) {
+    const nieuweLijst =
+      nieuweDoelgroepCode === "alle" ? [] : [nieuweDoelgroepCode];
+    const res = await fetch("/api/leerkracht", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "x-leerkracht-token": token,
+      },
+      body: JSON.stringify({
+        actie: "wijzig_opdracht_doelgroepen",
+        oefening_id: oefeningId,
+        doelgroepen: nieuweLijst,
+      }),
+    });
+
+    if (res.ok) {
+      await laadGegevens(token);
+    }
+  }
+
+  function toggleDoelgroep(code: string) {
+    setDoelgroepen((prev) =>
+      prev.includes(code)
+        ? prev.filter((item) => item !== code)
+        : [...prev, code],
+    );
+  }
+
+  function voegExtraKlasDoelgroepToe() {
+    const propereKlas = extraKlasDoelgroep.trim();
+    if (!propereKlas) return;
+    const code = `klas:${propereKlas}`;
+    if (!doelgroepen.includes(code)) {
+      setDoelgroepen((prev) => [...prev, code]);
+    }
+    setExtraKlasDoelgroep("");
+  }
+
   function resetFormulier() {
     setBewerkId(null);
     setTitel("");
     setTekst("");
     setCategorie("Les");
     setAiToegestaan(true);
+    setDoelgroepen([]);
+    setExtraKlasDoelgroep("");
     setVragen([legeVraag(), legeVraag()]);
     if (
       profiel &&
@@ -418,6 +485,7 @@ export default function LeerkrachtPage() {
     setOpdrachtVak(o.vak || profiel?.vakken?.[0] || "");
     setCategorie((o.categorie as "Les" | "Studie" | "Uitbreiding") || "Les");
     setAiToegestaan(o.ai_toegestaan);
+    setDoelgroepen(Array.isArray(o.doelgroepen) ? o.doelgroepen : []);
 
     if (o.vragen && o.vragen.length > 0) {
       setVragen(
@@ -604,6 +672,7 @@ export default function LeerkrachtPage() {
         vak: opdrachtVak,
         categorie,
         ai_toegestaan: aiToegestaan,
+        doelgroepen,
         vragen: geformatteerdeVragen,
       }),
     });
@@ -624,7 +693,7 @@ export default function LeerkrachtPage() {
     setMelding({
       type: "ok",
       tekst: wasBewerking
-        ? "Wijzigingen opgeslagen! De opdracht is meteen bijgewerkt voor jouw leerlingen."
+        ? "Wijzigingen opgeslagen! De opdracht is meteen bijgewerkt voor de gekozen leerlingen."
         : `Opdracht opgeslagen onder het vak ${opgeslagenVak}!`,
     });
     await laadGegevens(token);
@@ -673,7 +742,6 @@ export default function LeerkrachtPage() {
     }
   }
 
-  // Leerlingaccount aanmaken
   async function handleLeerlingAanmaken(e: React.FormEvent) {
     e.preventDefault();
     setLlMelding(null);
@@ -836,6 +904,20 @@ export default function LeerkrachtPage() {
 
   const aantalWoorden = tekst.trim() ? tekst.trim().split(/\s+/).length : 0;
 
+  // Beschikbare klassen & jaren uit gekoppelde leerlingen
+  const bekendeKlassen = Array.from(
+    new Set(mijnLeerlingen.map((l) => l.klas).filter(Boolean)),
+  ).sort();
+  const bekendeJaren = Array.from(
+    new Set([
+      "1",
+      "2",
+      ...bekendeKlassen
+        .map((k) => haalJaarUitKlas(k))
+        .filter((j): j is string => Boolean(j)),
+    ]),
+  ).sort();
+
   const alleUniekeVakkenInBeheer = [
     "Alle vakken",
     ...Array.from(
@@ -846,14 +928,32 @@ export default function LeerkrachtPage() {
     ),
   ];
 
-  const gefilterdeOefeningen =
-    gekozenVakFilter === "Alle vakken"
-      ? oefeningen
-      : oefeningen.filter((o) => o.vak === gekozenVakFilter);
+  // Filter opdrachten op vak, jaar en klas
+  const gefilterdeOefeningen = oefeningen.filter((o) => {
+    const matchVak =
+      gekozenVakFilter === "Alle vakken" || o.vak === gekozenVakFilter;
+    const dg = Array.isArray(o.doelgroepen) ? o.doelgroepen : [];
 
-  const uniekeKlassen = [
+    const matchJaar =
+      gekozenJaarFilter === "Alle jaren" ||
+      dg.length === 0 ||
+      dg.includes(`jaar:${gekozenJaarFilter}`) ||
+      dg.some((d) => d.startsWith(`klas:${gekozenJaarFilter}`));
+
+    const matchKlas =
+      gekozenKlas === "Alle" ||
+      dg.length === 0 ||
+      dg.some((d) => d.toLowerCase() === `klas:${gekozenKlas.toLowerCase()}`) ||
+      dg.includes(`jaar:${haalJaarUitKlas(gekozenKlas) || ""}`);
+
+    return matchVak && matchJaar && matchKlas;
+  });
+
+  const uniekeKlassenInResultaten = [
     "Alle",
-    ...Array.from(new Set(resultaten.map((r) => r.klas))),
+    ...Array.from(
+      new Set([...bekendeKlassen, ...resultaten.map((r) => r.klas)]),
+    ),
   ];
   const uniekeNamen = [
     "Alle",
@@ -864,21 +964,23 @@ export default function LeerkrachtPage() {
     const matchVak =
       gekozenVakFilter === "Alle vakken" ||
       r.oefeningen?.vak === gekozenVakFilter;
+    const matchJaar =
+      gekozenJaarFilter === "Alle jaren" ||
+      haalJaarUitKlas(r.klas) === gekozenJaarFilter;
     const matchKlas = gekozenKlas === "Alle" || r.klas === gekozenKlas;
     const matchNaam =
       gekozenLeerlingFilter === "Alle" ||
       r.leerling_naam === gekozenLeerlingFilter;
-    return matchVak && matchKlas && matchNaam;
+    return matchVak && matchJaar && matchKlas && matchNaam;
   });
 
-  const leerlingKlassen = [
-    "Alle",
-    ...Array.from(new Set(mijnLeerlingen.map((l) => l.klas))),
-  ];
-  const gefilterdeLeerlingen =
-    llKlasFilter === "Alle"
-      ? mijnLeerlingen
-      : mijnLeerlingen.filter((l) => l.klas === llKlasFilter);
+  const leerlingKlassen = ["Alle", ...bekendeKlassen];
+  const gefilterdeLeerlingen = mijnLeerlingen.filter((l) => {
+    const matchJaar =
+      llJaarFilter === "Alle jaren" || haalJaarUitKlas(l.klas) === llJaarFilter;
+    const matchKlas = llKlasFilter === "Alle" || l.klas === llKlasFilter;
+    return matchJaar && matchKlas;
+  });
 
   const beschikbareKlassenOmTeKoppelen = Array.from(
     new Set(overigeLeerlingen.map((l) => l.klas)),
@@ -1116,7 +1218,6 @@ export default function LeerkrachtPage() {
             </div>
           </div>
 
-          {/* Uitklapbaar paneel om vakken op je profiel toe te voegen of te splitsen */}
           {vakkenBeheerOpen && (
             <div className="mt-5 pt-4 border-t border-slate-100 space-y-3">
               <p className="text-xs text-slate-600">
@@ -1139,7 +1240,6 @@ export default function LeerkrachtPage() {
                         onClick={() => handleVakVerwijderen(v)}
                         disabled={vakOpslaanLaden}
                         className="text-slate-400 hover:text-red-600 font-bold cursor-pointer"
-                        title="Vak verwijderen uit profiel"
                       >
                         ✕
                       </button>
@@ -1284,6 +1384,112 @@ export default function LeerkrachtPage() {
                   <option value="Studie">Studie</option>
                   <option value="Uitbreiding">Uitbreiding</option>
                 </select>
+              </div>
+            </div>
+
+            {/* DOELGROEP KIEZEN: LEERJAAR OF SPECIFIEKE KLASSEN */}
+            <div className="p-4 bg-sky-50/70 border border-sky-200 rounded-xl space-y-3">
+              <div>
+                <label className="block text-sm font-bold text-sky-950">
+                  Voor welke klas(sen) of leerjaar is deze opdracht?
+                </label>
+                <p className="text-xs text-sky-800">
+                  Enkel leerlingen uit de gekozen groep(en) zien dit vak en deze
+                  opdracht op hun dashboard.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDoelgroepen([])}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    doelgroepen.length === 0
+                      ? "bg-sky-600 text-white border-sky-600"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  Alle gekoppelde leerlingen
+                </button>
+
+                {bekendeJaren.map((j) => {
+                  const code = `jaar:${j}`;
+                  const actief = doelgroepen.includes(code);
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => toggleDoelgroep(code)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        actief
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-50"
+                      }`}
+                    >
+                      {actief ? "✓ " : ""}
+                      {formatteerJaarLabel(j)}
+                    </button>
+                  );
+                })}
+
+                {bekendeKlassen.map((k) => {
+                  const code = `klas:${k}`;
+                  const actief = doelgroepen.includes(code);
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => toggleDoelgroep(code)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        actief
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {actief ? "✓ " : ""}Klas {k}
+                    </button>
+                  );
+                })}
+
+                {doelgroepen
+                  .filter(
+                    (d) =>
+                      d.startsWith("klas:") &&
+                      !bekendeKlassen.includes(d.slice(5)),
+                  )
+                  .map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => toggleDoelgroep(d)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold border bg-emerald-600 text-white border-emerald-600 cursor-pointer"
+                    >
+                      ✓ {formatteerDoelgroep(d)} ✕
+                    </button>
+                  ))}
+              </div>
+
+              <div className="flex gap-2 max-w-xs pt-1">
+                <input
+                  type="text"
+                  value={extraKlasDoelgroep}
+                  onChange={(e) => setExtraKlasDoelgroep(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      voegExtraKlasDoelgroepToe();
+                    }
+                  }}
+                  placeholder="Andere klas toevoegen (bv. 2B)"
+                  className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-sky-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+                <button
+                  type="button"
+                  onClick={voegExtraKlasDoelgroepToe}
+                  className="text-xs font-semibold bg-white hover:bg-sky-100 text-sky-800 border border-sky-300 px-3 py-1.5 rounded-lg cursor-pointer"
+                >
+                  + Klas
+                </button>
               </div>
             </div>
 
@@ -1515,78 +1721,167 @@ export default function LeerkrachtPage() {
                 <h2 className="text-lg font-bold">
                   Mijn opdrachten ({gefilterdeOefeningen.length})
                 </h2>
-                <select
-                  value={gekozenVakFilter}
-                  onChange={(e) => setGekozenVakFilter(e.target.value)}
-                  className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  {alleUniekeVakkenInBeheer.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={gekozenVakFilter}
+                    onChange={(e) => setGekozenVakFilter(e.target.value)}
+                    className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    {alleUniekeVakkenInBeheer.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={gekozenJaarFilter}
+                    onChange={(e) => {
+                      setGekozenJaarFilter(e.target.value);
+                      setGekozenKlas("Alle");
+                    }}
+                    className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    <option value="Alle jaren">Alle jaren</option>
+                    {bekendeJaren.map((j) => (
+                      <option key={j} value={j}>
+                        {formatteerJaarLabel(j)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={gekozenKlas}
+                    onChange={(e) => setGekozenKlas(e.target.value)}
+                    className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    {uniekeKlassenInResultaten.map((k) => (
+                      <option key={k} value={k}>
+                        {k === "Alle" ? "Alle klassen" : `Klas ${k}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {gefilterdeOefeningen.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Geen opdrachten gevonden voor deze selectie.
+                  Geen opdrachten gevonden voor deze filter.
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {gefilterdeOefeningen.map((o) => (
-                    <div
-                      key={o.id}
-                      className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-                    >
-                      <div>
-                        <span className="font-semibold">{o.titel}</span>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
-                          <span className="font-medium text-blue-700">
-                            {o.categorie}
-                          </span>
-                          <span>•</span>
-                          <span>{o.vragen?.length || 0} vragen</span>
-                          <span>•</span>
-                          <span>
-                            {o.ai_toegestaan ? "✨ AI aan" : "Geen AI"}
-                          </span>
+                  {gefilterdeOefeningen.map((o) => {
+                    const dg = Array.isArray(o.doelgroepen)
+                      ? o.doelgroepen
+                      : [];
+                    const huidigeSnelSelectie =
+                      dg.length === 1
+                        ? dg[0]
+                        : dg.length === 0
+                          ? "alle"
+                          : "meerdere";
+
+                    return (
+                      <div
+                        key={o.id}
+                        className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                      >
+                        <div>
+                          <span className="font-semibold">{o.titel}</span>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
+                            <span className="font-medium text-blue-700">
+                              {o.categorie}
+                            </span>
+                            <span>•</span>
+                            <span>{o.vragen?.length || 0} vragen</span>
+                            <span>•</span>
+                            <span>
+                              {o.ai_toegestaan ? "✨ AI aan" : "Geen AI"}
+                            </span>
+                            <span>•</span>
+                            <span className="font-semibold text-sky-700">
+                              {dg.length === 0
+                                ? "👥 Alle leerlingen"
+                                : `🎯 ${dg.map(formatteerDoelgroep).join(", ")}`}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                          {/* Snel vak wijzigen */}
+                          <select
+                            value={o.vak || ""}
+                            onChange={(e) =>
+                              handleSnelOpdrachtVakWijzigen(
+                                o.id,
+                                e.target.value,
+                              )
+                            }
+                            title="Vak wijzigen"
+                            className="text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                          >
+                            {Array.from(
+                              new Set(
+                                [...profiel.vakken, o.vak].filter(Boolean),
+                              ),
+                            ).map((v) => (
+                              <option key={v} value={v}>
+                                {v}
+                              </option>
+                            ))}
+                          </select>
+
+                          {/* Snel leerjaar of klas wijzigen */}
+                          <select
+                            value={huidigeSnelSelectie}
+                            onChange={(e) => {
+                              if (e.target.value !== "meerdere") {
+                                handleSnelDoelgroepWijzigen(
+                                  o.id,
+                                  e.target.value,
+                                );
+                              }
+                            }}
+                            title="Doelgroep (jaar of klas) wijzigen"
+                            className="text-xs font-semibold bg-sky-50 text-sky-800 border border-sky-200 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                          >
+                            <option value="alle">Alle leerlingen</option>
+                            {bekendeJaren.map((j) => (
+                              <option key={`jaar:${j}`} value={`jaar:${j}`}>
+                                {formatteerJaarLabel(j)}
+                              </option>
+                            ))}
+                            {bekendeKlassen.map((k) => (
+                              <option key={`klas:${k}`} value={`klas:${k}`}>
+                                Klas {k}
+                              </option>
+                            ))}
+                            {dg.length > 1 && (
+                              <option value="meerdere">
+                                Meerdere groepen ({dg.length})
+                              </option>
+                            )}
+                          </select>
+
+                          <button
+                            onClick={() => startBewerken(o)}
+                            className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg cursor-pointer"
+                          >
+                            Bewerken
+                          </button>
+                          <button
+                            onClick={() =>
+                              handleVerwijderOpdracht(o.id, o.titel)
+                            }
+                            className="text-xs font-semibold text-red-600 hover:bg-red-50 px-3 py-1.5 rounded-lg cursor-pointer"
+                          >
+                            Verwijderen
+                          </button>
                         </div>
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                        <select
-                          value={o.vak || ""}
-                          onChange={(e) =>
-                            handleSnelOpdrachtVakWijzigen(o.id, e.target.value)
-                          }
-                          title="Kies bij welk vak deze opdracht hoort"
-                          className="text-xs font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 px-2.5 py-1.5 rounded-lg cursor-pointer"
-                        >
-                          {Array.from(
-                            new Set([...profiel.vakken, o.vak].filter(Boolean)),
-                          ).map((v) => (
-                            <option key={v} value={v}>
-                              {v}
-                            </option>
-                          ))}
-                        </select>
-
-                        <button
-                          onClick={() => startBewerken(o)}
-                          className="text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg cursor-pointer"
-                        >
-                          Bewerken
-                        </button>
-                        <button
-                          onClick={() => handleVerwijderOpdracht(o.id, o.titel)}
-                          className="text-xs font-semibold text-red-600 hover:bg-red-50 px-3 py-1.5 rounded-lg cursor-pointer"
-                        >
-                          Verwijderen
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1610,11 +1905,27 @@ export default function LeerkrachtPage() {
                   </select>
 
                   <select
+                    value={gekozenJaarFilter}
+                    onChange={(e) => {
+                      setGekozenJaarFilter(e.target.value);
+                      setGekozenKlas("Alle");
+                    }}
+                    className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    <option value="Alle jaren">Alle jaren</option>
+                    {bekendeJaren.map((j) => (
+                      <option key={j} value={j}>
+                        {formatteerJaarLabel(j)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
                     value={gekozenKlas}
                     onChange={(e) => setGekozenKlas(e.target.value)}
                     className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
                   >
-                    {uniekeKlassen.map((k) => (
+                    {uniekeKlassenInResultaten.map((k) => (
                       <option key={k} value={k}>
                         {k === "Alle" ? "Alle klassen" : `Klas ${k}`}
                       </option>
@@ -1875,22 +2186,40 @@ export default function LeerkrachtPage() {
                 <h2 className="text-lg font-bold">
                   Mijn gekoppelde leerlingen ({gefilterdeLeerlingen.length})
                 </h2>
-                <select
-                  value={llKlasFilter}
-                  onChange={(e) => setLlKlasFilter(e.target.value)}
-                  className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  {leerlingKlassen.map((k) => (
-                    <option key={k} value={k}>
-                      {k === "Alle" ? "Alle klassen" : `Klas ${k}`}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={llJaarFilter}
+                    onChange={(e) => {
+                      setLlJaarFilter(e.target.value);
+                      setLlKlasFilter("Alle");
+                    }}
+                    className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    <option value="Alle jaren">Alle jaren</option>
+                    {bekendeJaren.map((j) => (
+                      <option key={j} value={j}>
+                        {formatteerJaarLabel(j)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={llKlasFilter}
+                    onChange={(e) => setLlKlasFilter(e.target.value)}
+                    className="p-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    {leerlingKlassen.map((k) => (
+                      <option key={k} value={k}>
+                        {k === "Alle" ? "Alle klassen" : `Klas ${k}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {gefilterdeLeerlingen.length === 0 ? (
                 <p className="text-sm text-slate-500">
-                  Nog geen leerlingen aan jouw groep gekoppeld.
+                  Geen leerlingen gevonden voor deze selectie.
                 </p>
               ) : (
                 <div className="overflow-x-auto">

@@ -623,7 +623,7 @@ export default function LeesToolPage() {
         </div>
       )}
 
-      {/* STAP 1B: KIES JE STARTER-DIERTJE (POKÉMON / ANIMAL CROSSING STYLE) */}
+      {/* STAP 1B: KIES JE STARTER-DIERTJE */}
       {stap === "starter" && leerling && (
         <div className="max-w-2xl mx-auto bg-white p-6 sm:p-8 rounded-3xl shadow-md border-2 border-amber-200">
           <div className="text-center mb-6">
@@ -702,7 +702,6 @@ export default function LeesToolPage() {
       {/* STAP 2: LEERLINGENDASHBOARD MET MASCOTTE, MUNTJES & WINKEL */}
       {stap === "dashboard" && leerling && (
         <div className="max-w-5xl mx-auto">
-          {/* Bovenste kaart: Mascotte + Muntjes + Winkelknop */}
           <div className="bg-white p-5 sm:p-6 rounded-3xl shadow-sm border-2 border-amber-200/80 mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
             <div className="flex items-center gap-4">
               <MascotteAvatar
@@ -724,7 +723,6 @@ export default function LeesToolPage() {
                   <strong>{leerling.mascotte_naam || "Snuffel"}</strong>
                 </p>
 
-                {/* Muntjes-badge */}
                 <div className="inline-flex items-center gap-2 mt-2 bg-amber-100 border-2 border-amber-300 text-amber-900 font-extrabold text-sm px-3.5 py-1 rounded-full">
                   <span>🪙</span>
                   <span>{leerling.muntjes} muntjes</span>
@@ -753,22 +751,33 @@ export default function LeesToolPage() {
             </div>
           </div>
 
-          {/* Filter op Vak */}
-          {uniekeVakken.length > 2 && (
-            <div className="flex flex-wrap gap-2 mb-3">
-              {uniekeVakken.map((vak) => (
-                <button
-                  key={vak}
-                  onClick={() => setGekozenVak(vak)}
-                  className={`px-4 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
-                    gekozenVak === vak
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "bg-white text-indigo-800 border-2 border-indigo-100 hover:bg-indigo-50"
-                  }`}
-                >
-                  {vak}
-                </button>
-              ))}
+          {/* Filter op Les / Vak (verschijnt zodra de leerling opdrachten heeft) */}
+          {uniekeVakken.length > 1 && (
+            <div className="bg-white p-4 rounded-2xl border-2 border-indigo-100 mb-4 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-900 mr-1">
+                📚 Kies les / vak:
+              </span>
+              {uniekeVakken.map((vak) => {
+                const aantalInVak =
+                  vak === "Alle vakken"
+                    ? alleOefeningen.length
+                    : alleOefeningen.filter((o) => haalOpdrachtVak(o) === vak)
+                        .length;
+
+                return (
+                  <button
+                    key={vak}
+                    onClick={() => setGekozenVak(vak)}
+                    className={`px-4 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
+                      gekozenVak === vak
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                    }`}
+                  >
+                    {vak} ({aantalInVak})
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -1096,7 +1105,6 @@ export default function LeesToolPage() {
               </div>
             </div>
 
-            {/* Live preview van mascotte */}
             <div className="bg-white rounded-3xl p-4 border-2 border-amber-200/80 flex items-center gap-4 mb-5">
               <MascotteAvatar
                 dier={leerling.mascotte_dier}
@@ -1115,7 +1123,6 @@ export default function LeesToolPage() {
               </div>
             </div>
 
-            {/* Winkelitems */}
             <div className="space-y-3 mb-5">
               {WINKEL_ITEMS.map((item) => {
                 const isGekocht = leerling.gekochte_items.includes(item.id);
